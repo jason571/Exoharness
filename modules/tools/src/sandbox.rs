@@ -242,10 +242,16 @@ impl ToolRuntime {
                 )
                 .map_err(|_| ToolError::Unknown)?;
             match self
-                .publish_outputs(owner, session, run, view.path(), input.output_files)
+                .publish_outputs(owner, session, run, view.path(), input.output_files.clone())
                 .await
             {
-                Ok(artifacts) => {
+                Ok((artifacts, tables)) => {
+                    if !tables.is_empty() {
+                        result.value["published_tables"] = json!(tables);
+                    }
+                    // Direct execution and explicit workspace_publish must
+                    // attest the same committed delivery phase.
+                    result.value["_host_publication_complete"] = json!(true);
                     result.value["artifacts"] = json!(artifacts);
                     result.artifacts = artifacts;
                 }
@@ -254,12 +260,42 @@ impl ToolRuntime {
                     // The code completed and its files were committed. Only
                     // publication is pending; never report code as unexecuted
                     // or retry it to correct the selected output name.
+                    // A successful process can leave a multi-file job incomplete.
+                    // Keep ordinary filename reselection publication-only when an
+                    // alternative file of the requested type is already present.
+                    let paths = snapshot
+                        .files
+                        .iter()
+                        .map(|file| file.path.as_str())
+                        .collect::<Vec<_>>();
+                    let missing = input
+                        .output_files
+                        .iter()
+                        .filter(|name| !paths.contains(&name.as_str()))
+                        .collect::<Vec<_>>();
+                    let partial = missing.len() < input.output_files.len()
+                        && missing.iter().any(|name| {
+                            Path::new(name).extension().is_some_and(|ext| {
+                                !paths.iter().any(|path| {
+                                    Path::new(path)
+                                        .extension()
+                                        .is_some_and(|v| v.eq_ignore_ascii_case(ext))
+                                })
+                            })
+                        });
                     result.value["_host_publication_pending"] = json!(true);
                     result.value["publication_error"] = json!(error.to_string());
                     result.value["status"] = json!("publication_pending");
                     result.value["recovery"] = json!(
                         "Code completed. Select the intended final file from this saved inventory and call workspace_publish at the returned workspace_id/revision. Do not run the code again. No final output has been delivered yet."
                     );
+                    if partial {
+                        result.value["_host_missing_outputs"] = json!(missing);
+                        result.value["_host_requested_outputs"] = json!(input.output_files);
+                        result.value["recovery"] = json!(
+                            "Some requested formats were never created. Keep the completed files. Use workspace_edit to add a separate small script reading the existing files and creating only the missing outputs. Then use sandbox_run with that new entrypoint, same workspace_id, new expected_revision and all final output_files. Do not replay the original script."
+                        );
+                    }
                 }
                 Err(error) => {
                     result.failed = true;

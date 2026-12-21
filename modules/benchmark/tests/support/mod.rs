@@ -14,6 +14,8 @@ use std::{
 };
 pub struct StateData {
     pub namespace: u64,
+    pub shared_package: Option<String>,
+    pub evaluation_modes: Vec<Value>,
     pub histories: std::collections::BTreeMap<u64, Value>,
     pub sessions: u64,
     pub turns: u64,
@@ -54,6 +56,8 @@ impl Fixture {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let state = Arc::new(Mutex::new(StateData {
             namespace: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            shared_package: None,
+            evaluation_modes: vec![],
             histories: Default::default(),
             sessions: 0,
             turns: 0,
@@ -162,6 +166,11 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
         path.as_str()
     };
     match (route, method.as_str()) {
+        ("/v1/evaluation/identity", "GET") => {
+            reply(json!({"instance":format!("i{}",state.namespace),
+            "execution":format!("e{}",state.namespace),"registry":format!("r{}",state.namespace),
+            "packages":state.shared_package.clone().unwrap_or_else(||format!("p{}",state.namespace)),"protocol":1,"embedding":null}))
+        }
         ("/v1/account", "GET") => reply(json!({"id":"exo_eval_fixture"})),
         ("/v1/agent-profile" | "/v1/agent-profiles/fixture", "GET") => reply(profile),
         ("/v1/model-catalog", "GET") => reply(json!({"models":[{"id":"fixture"}]})),
@@ -170,6 +179,15 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
         } else {
             json!([state.record])
         }),
+        ("/v1/trace/observations", "POST") => reply(json!(
+            state
+                .trace_runs
+                .iter()
+                .filter(|r| (r["finished_at"].as_u64(), r["id"].as_str())
+                    > (payload["after"].as_u64(), payload["id"].as_str()))
+                .take(100)
+                .collect::<Vec<_>>()
+        )),
         ("/v1/trace/sessions", "GET") => reply(json!(state.trace_sessions)),
         ("/v1/trace/runs", "GET") => reply(json!(state.trace_runs)),
         ("/v1/sessions", "POST") => {
@@ -180,6 +198,9 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
             reply(json!({"id":format!("session-{}",state.namespace),"agent_profile":profile}))
         }
         ("/fixture/turns", "POST") => {
+            state
+                .evaluation_modes
+                .push(payload["evaluation_mode"].clone());
             state.turns += 1;
             let turn = state.turns;
             if state.lost_turn {
@@ -228,12 +249,13 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
                 .response_override
                 .clone()
                 .unwrap_or_else(|| json!({"answer":answer,"artifacts":artifacts}));
-            let mut history = json!({"learner":learner,"run_id":rid,"response":response});
+            let mut history = json!({"learner":learner,"run_id":rid,"response":response,
+              "unrelated":payload["prompt"]=="Independent regression"});
             if let Some(answer) = &state.saved_answer {
                 history["answer"] = json!(answer);
             }
             state.histories.insert(turn, history);
-            reply(json!({"run_id":rid}))
+            reply(json!({"run_id":rid,"evaluation_mode":payload["evaluation_mode"]}))
         }
         ("/fixture/session", "GET") => {
             reply(json!({"turns":state.histories.values().collect::<Vec<_>>()}))
@@ -295,7 +317,10 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
                 let history = state.histories.get(&turn).cloned().unwrap();
                 let learner = history["learner"] == true;
                 let tokens = if learner { 10 } else { state.tokens };
-                let mut invocations = if !state.record.is_null() && !learner {
+                let mut invocations = if !state.record.is_null()
+                    && !learner
+                    && history["unrelated"] != true
+                {
                     let root = state
                         .files
                         .as_array()
@@ -314,6 +339,7 @@ async fn handle(State(shared): State<Arc<Mutex<StateData>>>, request: Request) -
                     json!([])
                 };
                 if !learner
+                    && history["unrelated"] != true
                     && !state.record.is_null()
                     && !state.omit_resource_read
                     && let Some(index) = state

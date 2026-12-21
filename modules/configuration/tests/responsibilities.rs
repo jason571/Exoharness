@@ -112,6 +112,9 @@ fn assistant_projection_cannot_disclose_private_or_inactive_profiles() {
     root.write("agent-profiles.json", &catalog);
     let loaded = Assistants::open(&root.0).unwrap();
     assert_eq!(loaded.list().len(), 2);
+    let rev = catalog["profiles"][0]["active_revision"].as_u64().unwrap();
+    assert_eq!(loaded.revision_label("test",rev).as_deref(), loaded.detail("test").unwrap()["display_name"].as_str());
+    assert!(loaded.revision_label("test",rev+99).is_none());
     assert!(loaded.detail("private").is_some());
     assert_eq!(loaded.public_profile("private"), Value::Null);
     assert_eq!(loaded.public_profile("unknown"), Value::Null);

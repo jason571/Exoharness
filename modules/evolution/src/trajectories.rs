@@ -136,25 +136,35 @@ impl Trajectories {
                             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
                         "Invalid recorded tool name",
                     )?;
+                    ensure(
+                        exoharness_benchmark::settled(invocation),
+                        "Unresolved invocation cannot supply learning evidence",
+                    )?;
                     let r = &invocation["result"];
+                    ensure(
+                        !flagged(&r["_host_service_unavailable"])
+                            && !flagged(&r["_host_authorization_denied"]),
+                        "Service or permission faults require diagnosis outside learning",
+                    )?;
                     let success = invocation["outcome_status"] == "success"
                         && !flagged(&r["isError"])
                         && !flagged(&r["is_error"])
-                        && !flagged(&r["_host_input_rejection"])
-                        && !flagged(&r["_host_authorization_denied"]);
-                    let failure = if flagged(&r["_host_authorization_denied"]) {
-                        "capability_denied"
-                    } else if flagged(&r["_host_input_rejection"]) {
+                        && !flagged(&r["_host_input_rejection"]);
+                    let failure = if flagged(&r["_host_input_rejection"]) {
                         "input_invalid"
-                    } else if invocation["outcome_status"].is_null()
-                        || ["unknown", "submitted", "running"]
-                            .contains(&invocation["outcome_status"].as_str().unwrap_or(""))
-                    {
-                        "unknown_submission"
                     } else {
                         "execution_failed"
                     };
-                    steps.push(json!({"tool":name,"outcome":if success{"success"}else{failure}}));
+                    let mut step =
+                        json!({"tool":name,"outcome":if success{"success"}else{failure}});
+                    if let (Some(cap), Some(rev)) = (
+                        invocation["capability_id"].as_str(),
+                        invocation["capability_revision"].as_u64(),
+                    ) {
+                        step["binding"] =
+                            json!({"capability_sha256":digest(&json!(cap)),"revision":rev});
+                    }
+                    steps.push(step);
                 }
             }
             ensure(

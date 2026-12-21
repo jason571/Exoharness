@@ -45,6 +45,24 @@ pub fn workflow_view(entries: &[JournalEntry]) -> Option<WorkflowView> {
     view(entries, true)
 }
 
+pub(super) fn partial_delivery(entries: &[JournalEntry]) -> Option<&Value> {
+    let view = workflow_view(entries).filter(|v| v.required)?;
+    entries.iter().rev().find_map(|entry| match entry {
+        JournalEntry::Checkpoint {
+            invocation_id,
+            summary,
+            ..
+        } if *invocation_id == view.invocation
+            && summary["_publication_recovery_only"] == true
+            && summary["_host_missing_outputs"].is_array()
+            && summary["_host_requested_outputs"].is_array() =>
+        {
+            Some(summary)
+        }
+        _ => None,
+    })
+}
+
 pub(crate) fn context_view(entries: &[JournalEntry]) -> Option<WorkflowView> {
     view(entries, false)
 }
@@ -98,7 +116,9 @@ fn view(entries: &[JournalEntry], reset_on_activation: bool) -> Option<WorkflowV
     if entries[index + 1..].iter().any(|e| {
         matches!(e, JournalEntry::User(_))
             || (reset_on_activation
-                && matches!(e, JournalEntry::ToolExchange{tool,..} if tool == "activate_tools"))
+                && matches!(e, JournalEntry::ToolExchange{tool,result,..} if tool == "activate_tools" ||
+                    (host["directive"]["status"]=="complete" && tool=="read_skill" && result["isError"]!=true &&
+                     result["tool_selection"]["executed"]==false && result["tool_selection"]["loaded"].as_array().is_some_and(|v|!v.is_empty()))))
     }) {
         return None;
     }
@@ -144,10 +164,20 @@ fn view(entries: &[JournalEntry], reset_on_activation: bool) -> Option<WorkflowV
             }
         })
         .collect();
+    let mut tools: Vec<String> = serde_json::from_value(host["tools"].clone()).ok()?;
+    // A partial publication only allows a new script after a committed
+    // edit of this very workspace. No activation via remote MCP fields.
+    if required && let JournalEntry::Checkpoint{summary,..}=&entries[*index]
+        && summary["_publication_recovery_only"]==true && summary["_host_missing_outputs"].is_array()
+        && entries[index+1..].iter().any(|e|matches!(e, JournalEntry::ToolExchange{tool,result,..}
+            if tool=="workspace_edit" && result["isError"]!=true && result["workspace_id"]==summary["workspace_id"]
+            && result["revision"].as_u64()>summary["revision"].as_u64())) {
+        tools.push("sandbox_run".into());
+    }
     Some(WorkflowView {
         invocation: invocation.clone(),
         required,
-        tools: serde_json::from_value(host["tools"].clone()).ok()?,
+        tools,
         provider_tools,
         consumed_invocations,
         retire_provider_history: host["directive"]["retire_provider_history"] != false,
@@ -244,4 +274,101 @@ fn referenced_artifact(value: &Value, references: &BTreeSet<&str>) -> bool {
             .any(|value| referenced_artifact(value, references)),
         _ => false,
     }
+}
+
+/// Reloading a schema cannot change a committed workspace revision. Only
+/// reuse an exact, already published native run with no intervening work.
+pub(super) fn published_again<'a>(
+    entries: &'a [JournalEntry],
+    call: &exoharness_contracts::model::ToolCall,
+) -> Option<&'a str> {
+    let args = &call.arguments;
+    if call.name != "sandbox_run"
+        || !args["workspace_id"].is_string()
+        || !args["expected_revision"].is_u64()
+        || !args["entrypoint"].is_string()
+        || args["output_files"].as_array().is_none_or(Vec::is_empty)
+        || !args.as_object()?.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "workspace_id"
+                    | "expected_revision"
+                    | "runtime"
+                    | "entrypoint"
+                    | "output_files"
+                    | "arguments"
+            )
+        })
+    {
+        return None;
+    }
+    if workflow_required(entries) {
+        return None;
+    }
+    let current = entries
+        .iter()
+        .rev()
+        .take_while(|e| !matches!(e, JournalEntry::User(_)));
+    let mut published = None;
+    for entry in current {
+        match entry {
+            JournalEntry::Checkpoint {
+                invocation_id,
+                summary,
+                ..
+            } if summary["_host_workflow"]["directive"]["status"] == "complete"
+                && summary["_host_publication_complete"] == true
+                && summary["_host_execution"] == true
+                && summary["artifacts"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()) =>
+            {
+                published = Some(invocation_id.as_str());
+            }
+            JournalEntry::ToolExchange { tool, .. }
+                if matches!(
+                    tool.as_str(),
+                    "activate_tools"
+                        | "read_skill"
+                        | "search_capabilities"
+                        | exoharness_contracts::execution::RESULT_READER
+                ) =>
+            {
+                continue;
+            }
+            JournalEntry::ToolExchange {
+                invocation_id,
+                tool,
+                arguments,
+                result,
+            } => {
+                return (tool == "sandbox_run"
+                    && published == Some(invocation_id.as_str())
+                    && result["_host_publication_complete"] == true
+                    && result["_host_execution"] == true
+                    && result["execution"]["status"] == "completed"
+                    && result["isError"] != true
+                    && result["workspace_id"] == args["workspace_id"]
+                    && result["revision"] == args["expected_revision"]
+                    && arguments.as_object()?.keys().all(|k| {
+                        matches!(
+                            k.as_str(),
+                            "files"
+                                | "workspace_id"
+                                | "expected_revision"
+                                | "runtime"
+                                | "entrypoint"
+                                | "output_files"
+                                | "arguments"
+                        )
+                    })
+                    && ["runtime", "entrypoint", "output_files", "arguments"]
+                        .iter()
+                        .all(|k| arguments.get(*k) == args.get(*k)))
+                .then_some(invocation_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    None
 }

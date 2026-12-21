@@ -39,6 +39,8 @@ use tokio::sync::watch;
 use tower::ServiceExt;
 const TOKEN: &str = "dddddddddddddddddddddddddddddddd";
 const SKILL: &str = "skill:global:_:document-fixture";
+#[path = "unit/cancel_accounting.rs"]
+mod cancel_accounting;
 #[path = "unit/chat_attachments.rs"]
 mod chat_attachments;
 #[path = "unit/coding.rs"]
@@ -49,6 +51,8 @@ mod conditional_input;
 mod discovery_scope;
 #[path = "unit/durable_workflow.rs"]
 mod durable_workflow;
+#[path = "unit/evidence_context.rs"]
+mod evidence_context;
 #[path = "unit/external_service_faults.rs"]
 mod external_service_faults;
 #[path = "unit/failed_task_continuation.rs"]
@@ -73,10 +77,10 @@ mod read_loop;
 mod run_admission;
 #[path = "unit/sandbox_failure_recovery.rs"]
 mod sandbox_failure_recovery;
-#[path = "unit/skill_tool_loading.rs"]
-mod skill_tool_loading;
 #[path = "unit/skill_resources.rs"]
 mod skill_resources;
+#[path = "unit/skill_tool_loading.rs"]
+mod skill_tool_loading;
 #[path = "../../model-runtime/tests/support/speech.rs"]
 #[allow(dead_code)]
 mod speech_fixture;
@@ -104,6 +108,47 @@ async fn reply(State(state): State<Upstream>, body: Bytes) -> axum::Json<Value> 
         .unwrap()
         .pop_front()
         .expect("unexpected extra model request");
+    if response["fixture_pause_response"] == true {
+        state.paused.store(true, Ordering::SeqCst);
+        while state.paused.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    if response["fixture_inventory"] == true {
+        let id = request["messages"].as_array().unwrap().iter().find_map(|m| {
+            let saved: Value = serde_json::from_str(m["content"].as_str()?).ok()?;
+            let result=saved.get("result").or_else(||saved.pointer("/completed_tool_checkpoint/result"))?;
+            result.pointer("/execution/invocation_id")?.as_str().map(str::to_owned)
+        }).expect("completed workspace");
+        return axum::Json(tool("read_execution_result",json!({"run_id":id.split(':').next().unwrap(),"invocation_id":id,"pointer":"/files","query":"csv"})));
+    }
+    if let Some(pointer) = response["fixture_result_pointer"].as_str() {
+        let reference = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|message| {
+                let value = serde_json::from_str::<Value>(message["content"].as_str()?).ok()?;
+                value
+                    .get(exoharness_contracts::execution::RESULT_REFERENCES)
+                    .cloned()
+            })
+            .expect("older successful evidence must have a readable reference");
+        let mut arguments = reference["arguments"].clone();
+        arguments["pointer"] = json!(pointer);
+        arguments["query"] = response["fixture_result_query"].clone();
+        arguments["limit"] = json!(40);
+        return axum::Json(tool("read_execution_result", arguments));
+    }
+    if let Some(tool_name)=response["fixture_forward_artifact"].as_str() {
+        let raw=request["messages"].to_string();
+        let handle=raw.match_indices("artifact-").filter_map(|(pos,_)|raw.get(pos..pos+73))
+            .find(|s|s[9..].bytes().all(|b|b.is_ascii_hexdigit())).expect("saved artifact handle");
+        if response["fixture_url"]==true {
+            return axum::Json(tool(tool_name,json!({"audio_url":handle})));
+        }
+        return axum::Json(tool(tool_name,json!({"data_base64":handle,"mime_type":"audio/mpeg"})));
+    }
     if let Some(action) = response["fixture_workspace_next"].as_str() {
         let mut result = Value::Null;
         for message in request["messages"].as_array().unwrap() {
@@ -176,6 +221,9 @@ fn tool(name: &str, args: Value) -> Value {
 fn answer() -> Value {
     json!({"choices":[{"message":{"role":"assistant","content":"已生成完整文件。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10}})
 }
+fn failure_answer() -> Value {
+    json!({"choices":[{"message":{"role":"assistant","content":"工具调用失败，未能完成本次任务。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10}})
+}
 struct Fixture {
     _root: tempfile::TempDir,
     router: Router,
@@ -209,10 +257,36 @@ async fn fixture(replies: Vec<Value>, grant: bool) -> Fixture {
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let models = Arc::new(Models::initialize(&root.path().join("models")).unwrap());
-    models.save_configuration(json!({"name":"test","api":"openai_compatible","base_url":url,"enabled":true}),json!({"name":"llm","provider":"test","model_id":"fixture-model","display_name":"Fixture","enabled":true,"max_tokens":4096,"thinking":"none"}),Some("test-only-private-credential"),None).unwrap();
-    models.set_default("llm", None).unwrap();
+    // Parallel fixture startup can briefly encounter a pre-write bootstrap lock conflict.
+    // A first-write Conflict is confirmed unsubmitted; wait only in this test
+    // setup, with a fixed bound. Never retry an actual model/tool operation.
+    for attempt in 0..4 {
+        let initialized=models.save_configuration(json!({"name":"test","api":"openai_compatible","base_url":url,"enabled":true}),json!({"name":"llm","provider":"test","model_id":"fixture-model","display_name":"Fixture","enabled":true,"max_tokens":4096,"thinking":"none"}),Some("test-only-private-credential"),None);
+        match initialized {
+            Ok(_) => break,
+            Err(exoharness_configuration::ConfigurationError::Conflict)
+                if attempt < 3 && models.revision() == 0 =>
+            {
+                tokio::time::sleep(Duration::from_millis(10 * (attempt + 1))).await;
+            }
+            Err(error) => panic!("model fixture bootstrap failed: {error:?}"),
+        }
+    }
+    // Saving an enabled model already commits the default in the same revision.
+    assert_eq!(models.catalog()["default_models"]["llm"], "llm");
     let assistants = Arc::new(Assistants::initialize(&root.path().join("assistants")).unwrap());
-    assistants.create("test",json!({"display_name":"Test","avatar_text":"T","description":"Fixture","system_prompt":"Use registered tools for executable tasks.","skill_ids":[SKILL],"access":{"skills":{"mode":"selected","ids":[SKILL]},"mcp":{"mode":if grant{"all"}else{"none"}},"tools":{"mode":if grant{"all"}else{"none"}},"models":{"mode":"none"},"published":true}}),true,true).unwrap();
+    // Like the model fixture, only retry an uncommitted bootstrap lock
+    // conflict. Never retry an actual Run or a committed profile mutation.
+    for attempt in 0..4 {
+        match assistants.create("test",json!({"display_name":"Test","avatar_text":"T","description":"Fixture","system_prompt":"Use registered tools for executable tasks.","skill_ids":[SKILL],"access":{"skills":{"mode":"selected","ids":[SKILL]},"mcp":{"mode":if grant{"all"}else{"none"}},"tools":{"mode":if grant{"all"}else{"none"}},"models":{"mode":"none"},"published":true}}),true,true) {
+            Ok(())=>break,
+            Err(exoharness_configuration::ConfigurationError::Conflict)
+                if attempt<3 && assistants.detail("test").is_none() => {
+                    tokio::time::sleep(Duration::from_millis(10*(attempt+1))).await;
+                }
+            Err(error)=>panic!("assistant fixture bootstrap failed: {error:?}"),
+        }
+    }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let ns = format!(
         "pro_toolchat_{}_{}",
@@ -271,6 +345,7 @@ async fn fixture(replies: Vec<Value>, grant: bool) -> Fixture {
         .unwrap(),
     );
     let tools = Arc::new(ToolRuntime {
+        identity: None,
         execution: store.clone(),
         registry,
         skills,

@@ -47,6 +47,7 @@ pub(super) struct TextDriver {
     pub session: String,
     pub run: String,
     pub model: String,
+    pub visual: Option<super::attachments::VisualTurn>,
     pub revision: u64,
     pub cancel: CancellationToken,
     pub response: Value,
@@ -94,6 +95,9 @@ impl Driver for TextDriver {
         entries: &[exoharness_core::context::JournalEntry],
         fallback: &[exoharness_contracts::model::Tool],
     ) -> Vec<exoharness_contracts::model::Tool> {
+        if let Some(catalog) = self.catalog.as_mut() {
+            catalog.set_result_reader_context(exoharness_agent::requires_result_reader(entries));
+        }
         if let Some(view) = exoharness_agent::workflow_view(entries)
             && let Some(catalog) = self.catalog.as_mut()
             && let Some(mut tools) = catalog.workflow_schemas(&view.tools)
@@ -102,7 +106,16 @@ impl Driver for TextDriver {
                 // Only the saved-file delivery step may run here. Discovery
                 // cannot reload a renderer and accidentally execute it twice.
                 tools.retain(|tool| view.tools.contains(&tool.name));
+                return tools;
             }
+            return catalog.contextual_schemas(tools);
+        }
+        if let Some((names, workflow)) = exoharness_agent::evidence_stage(entries)
+            && let Some(tools) = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.entry_schemas(&names, &workflow))
+        {
             return tools;
         }
         if let Some((names, workflow)) = exoharness_agent::initial_skill_tools(entries)
@@ -111,11 +124,52 @@ impl Driver for TextDriver {
                 .as_ref()
                 .and_then(|catalog| catalog.entry_schemas(&names, &workflow))
         {
-            return tools;
+            return self.catalog.as_ref().unwrap().contextual_schemas(tools);
+        }
+        if let Some(catalog) = self.catalog.as_mut()
+            && entries.iter().rev().find_map(|entry| match entry {
+                exoharness_core::context::JournalEntry::ToolExchange { tool, result, .. } => Some(
+                    tool == "sandbox_run"
+                        && result["_host_sandbox_failure"] == 1
+                        && result["execution"]["cleanup_confirmed"] == true
+                        && result["workspace_id"].is_string(),
+                ),
+                exoharness_core::context::JournalEntry::User(_) => Some(false),
+                _ => None,
+            }) == Some(true)
+        {
+            // Only the frozen catalog can expose these schemas. Execution
+            // still checks current grants and the workspace revision.
+            let _ = catalog.workflow_schemas(&["workspace_edit".into(), "workspace_read".into()]);
         }
         self.tools(fallback)
     }
+    fn independent_pending(
+        &self,
+        entries: &[exoharness_core::context::JournalEntry],
+        call: &exoharness_contracts::model::ToolCall,
+    ) -> bool {
+        self.catalog
+            .as_ref()
+            .and_then(|c| c.binding(&call.name))
+            .is_some_and(|binding| binding.capability == exoharness_tools::SANDBOX_ID)
+            && super::publication_checkpoint::independent_pending(entries, call)
+    }
     async fn model(&mut self, key: &str, request: ChatRequest) -> Result<Completion, StopReason> {
+        // A queued Run can outlive its original grants. Never send a stale
+        // authorized index, tool schema or Skill text to the model.
+        if let (Some(tools), Some(catalog)) = (&self.state.tools, &self.catalog) {
+            tools
+                .recheck_policy(catalog, &self.owner)
+                .await
+                .map_err(|error| match error {
+                    exoharness_tools::ToolError::Authorization => {
+                        self.failure = Some(super::USER_POLICY_CHANGED);
+                        StopReason::InputRejected
+                    }
+                    _ => StopReason::PersistenceFailed,
+                })?;
+        }
         let sequence: u32 = key
             .strip_prefix("model-")
             .and_then(|s| s.parse().ok())
@@ -124,7 +178,19 @@ impl Driver for TextDriver {
         let own = self.owner.clone();
         let sid = self.session.clone();
         let rid = self.run.clone();
-        let input = json!(&request);
+        let mut input = json!(&request);
+        let visual = if let Some(turn) = &self.visual {
+            let tools = self.state.tools.as_ref().ok_or(StopReason::InputRejected)?;
+            let (media, references) = turn.bind(&request, &tools.artifacts, &self.owner, &self.run).await
+                .ok_or_else(|| {
+                    self.failure = Some("图片或视频不可用，未发送模型请求");
+                    StopReason::InputRejected
+                })?;
+            input["visual_inputs"] = references;
+            Some(media)
+        } else {
+            None
+        };
         storage(self.state.store.clone(), move |s| {
             s.chat_model_start_sequence(&own, &sid, &rid, sequence, &input)
         })
@@ -144,7 +210,7 @@ impl Driver for TextDriver {
             tokio::select! {biased;
                 _=stop.changed()=>{self.cancel.cancel();None},
                 _=self.cancel.cancelled()=>None,
-                result=self.state.runtime.complete_revision_stream(&self.model,self.revision,request,self.cancel.clone(),&mut sink)=>Some(result)
+                result=self.state.runtime.stream_with_visuals(&self.model,self.revision,request,self.cancel.clone(),&mut sink,visual)=>Some(result)
             }
         };
         let result = match answer {
@@ -174,17 +240,26 @@ impl Driver for TextDriver {
                     }
                     _ => None,
                 };
-                self.failed_usage = error.usage.clone();
+                // A failed provider request without a usage receipt cannot be
+                // charged as zero or as the preceding successful call.
+                self.failed_usage = Some(error.usage.clone().unwrap_or_default());
                 self.response = json!({"model_error":{"kind":format!("{:?}",error.kind),"http_status":error.status,"retry_after_seconds":error.retry_after_seconds},"usage":error.usage.as_ref().map(|u|json!({"input_tokens":u.input_tokens,"output_tokens":u.output_tokens,"total_tokens":u.input_tokens.zip(u.output_tokens).map(|(a,b)|a.saturating_add(b))}))});
                 self.response["model_error"]["diagnostic"] = json!(error.response_diagnostic);
                 if let Some(binding) = error.binding {
                     self.response["model"] = *binding;
                 }
                 self.failure = Some(match error.kind {
+                    ErrorKind::InvalidRequest if error.response_diagnostic == Some("visual_input_unavailable") =>
+                        "图片或视频读取校验失败，本次未向模型发送请求",
                     ErrorKind::Timeout => "模型请求超时，本次已停止；不会自动重复请求",
-                    ErrorKind::Http | ErrorKind::ProviderRejected => {
-                        "模型服务拒绝请求，本次已停止，请检查模型配置或限流状态"
-                    }
+                    ErrorKind::Http | ErrorKind::ProviderRejected => match error.status {
+                        Some(522) => "模型网关连接上游超时，未收到模型结果，未自动重发",
+                        Some(504 | 524) => "模型网关等待上游响应超时，未自动重发",
+                        Some(429) => "模型服务限制了请求频率，请检查服务配额和并发限制",
+                        Some(401 | 403) => "模型服务拒绝访问，请检查模型凭据和访问权限",
+                        Some(500..=599) => "模型上游服务暂时不可用，未自动重发",
+                        _ => "模型服务拒绝请求，请核对追踪中的状态码和模型请求配置",
+                    },
                     ErrorKind::OutputLimit => "模型输出超过上限，本次已停止，没有提交工具执行",
                     ErrorKind::Busy => "模型并发队列已满，请稍后重试",
                     ErrorKind::InvalidResponse => {
@@ -195,6 +270,12 @@ impl Driver for TextDriver {
                 Err(StopReason::ModelIncomplete)
             }
             None => {
+                // No receipt for this request: never persist the preceding
+                // completion's usage or proposed calls as a cancelled reply.
+                let binding = self.response.get("model").cloned();
+                self.failed_usage = None;
+                self.model_correction = None;
+                self.response = json!({"answer":"","model":binding,"usage":null,"proposed_calls":[],"model_error":{"kind":"Cancelled","usage_reported":false}});
                 self.failure = Some("服务停止或运行取消，模型请求已终止");
                 Err(StopReason::Cancelled)
             }
@@ -213,6 +294,11 @@ impl Driver for TextDriver {
             Err(StopReason::PersistenceFailed)
         } else {
             result
+        }
+    }
+    fn batch_selection(&mut self, remaining: &[exoharness_agent::PendingCall]) {
+        if let Some(catalog) = self.catalog.as_mut() {
+            catalog.retain_batch_tools(remaining.iter().map(|p| p.call.name.as_str()));
         }
     }
     async fn invoke(&mut self, key: &str, call: &ToolCall) -> Result<Receipt, StopReason> {

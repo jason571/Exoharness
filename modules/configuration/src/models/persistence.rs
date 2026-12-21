@@ -80,7 +80,7 @@ pub(super) fn load(base: &Path) -> Result<Snapshot> {
         revision,
     })
 }
-fn directory(path: &Path) -> Result<()> {
+pub(super) fn directory(path: &Path) -> Result<()> {
     if !path
         .try_exists()
         .map_err(|_| ConfigurationError::PrivateFile)?
@@ -120,7 +120,7 @@ pub(super) fn lock(base: &Path) -> Result<fs::File> {
     fs2::FileExt::try_lock_exclusive(&file).map_err(|_| ConfigurationError::Conflict)?;
     Ok(file)
 }
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

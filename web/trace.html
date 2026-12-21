@@ -35,9 +35,9 @@
   <main class="page trace-page-shell">
     <section class="trace-heading">
       <div>
-        <p class="eyebrow">EXECUTION OBSERVABILITY</p>
+        <p class="eyebrow">EXOHARNESS / TRACE</p>
         <h1>会话追踪</h1>
-        <p>同一会话的消息集中展示，按轮查看模型消耗、能力调用与执行结果。</p>
+        <p>按轮检查执行结果、调用路径和 Token 用量。</p>
       </div>
       <div class="trace-heading-actions">
         <button id="trace-refresh" class="button ghost" type="button"><span aria-hidden="true">↻</span> 刷新</button>
@@ -47,10 +47,15 @@
     <section class="trace-workspace">
       <aside class="panel trace-run-panel">
         <div class="trace-panel-heading">
-          <div><h2>会话记录</h2><p>最近 200 个会话 · 补充消息自动归组</p></div>
+          <div><h2>会话记录</h2><p>最近 200 个会话</p></div>
           <span id="trace-run-count" class="trace-count">—</span>
         </div>
-        <label class="trace-search"><span aria-hidden="true">⌕</span><input id="trace-search" type="search" placeholder="搜索会话、最近消息、状态"></label>
+        <label class="trace-search"><span aria-hidden="true">⌕</span><input id="trace-search" type="search" placeholder="搜索用户、会话、消息或状态"></label>
+        <div class="trace-filters" role="group" aria-label="筛选会话">
+          <button type="button" data-filter="all" aria-pressed="true"><span>全部</span> <b></b></button>
+          <button type="button" data-filter="attention" aria-pressed="false"><span>有异常</span> <b></b></button>
+          <button type="button" data-filter="active" aria-pressed="false"><span>进行中</span> <b></b></button>
+        </div>
         <div id="trace-run-list" class="trace-run-list" aria-live="polite"></div>
       </aside>
 
@@ -67,10 +72,13 @@
               <div><h2 id="trace-conversation-title">—</h2><p id="trace-conversation-turns">—</p></div>
               <div class="trace-conversation-total"><span>会话累计 Token</span><strong id="trace-conversation-tokens">—</strong></div>
             </div>
-            <div class="trace-conversation-meta"><code id="trace-conversation-id">—</code><span id="trace-conversation-calls">—</span></div>
+            <div class="trace-conversation-meta"><span id="trace-owner" data-i18n="off"></span><code id="trace-conversation-id">—</code><span id="trace-conversation-calls">—</span></div>
+            <div class="trace-history"><button type="button" id="trace-attention-run" hidden>查看最近异常</button></div>
             <div id="trace-turn-list" class="trace-turn-list" aria-label="会话内各轮消息"></div>
             <button id="trace-load-older" class="button ghost" type="button" hidden>加载更早的消息</button>
           </section>
+          <div id="trace-loading" role="status" hidden><span></span></div>
+          <p id="trace-load-error" role="alert" hidden></p>
           <section class="panel trace-overview-panel">
             <div class="trace-overview-heading">
               <div>
@@ -80,6 +88,7 @@
               <time id="trace-created-at">—</time>
             </div>
             <p id="trace-prompt" class="trace-prompt">—</p>
+            <section id="trace-diagnostics" aria-label="执行诊断" hidden></section>
             <div class="trace-metrics" aria-label="运行摘要">
               <div><span>本轮耗时</span><strong id="trace-duration">—</strong></div>
               <div><span>模型请求</span><strong id="trace-model-calls">—</strong></div>
@@ -92,6 +101,12 @@
             </div>
           </section>
 
+          <nav class="trace-jumps" aria-label="本轮导航">
+            <button type="button" data-jump="usage">模型消耗</button>
+            <button type="button" data-jump="flow">调用路径</button>
+            <button type="button" data-jump="timeline">事件时间线</button>
+            <button type="button" id="trace-permalink">复制本轮链接</button>
+          </nav>
           <section class="panel trace-usage-panel">
             <div class="trace-panel-heading">
               <div><h2>模型消耗</h2><p>逐次请求显示实际 Token，并对照发送前的上下文估算</p></div>
@@ -105,6 +120,7 @@
               <div><h2>调用路径</h2><p>点击能力或结果节点检查数据</p></div>
               <span id="trace-flow-meta" class="trace-flow-legend">Agent → Capability → Result</span>
             </div>
+            <div class="trace-flow-controls"><button type="button" id="trace-only-issues" aria-pressed="false">只看异常调用</button></div>
             <div id="trace-flow" class="trace-flow"></div>
           </section>
 
@@ -148,6 +164,7 @@
       <button id="trace-result-tab" type="button" role="tab" data-trace-tab="result" aria-controls="trace-result-panel">返回结果</button>
     </div>
     <div id="trace-detail" class="trace-drawer-body">
+      <div id="trace-drawer-diagnostic" hidden></div>
       <dl class="trace-facts" id="trace-facts"></dl>
       <section id="trace-arguments-panel" class="trace-json-section" role="tabpanel" aria-labelledby="trace-arguments-tab">
         <div><h3 id="trace-arguments-heading">调用参数</h3><button type="button" data-copy-target="trace-arguments">复制 JSON</button></div>

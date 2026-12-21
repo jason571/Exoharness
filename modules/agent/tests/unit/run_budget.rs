@@ -74,3 +74,67 @@ async fn incomplete_usage_is_marked_and_restored_budget_does_not_reset() {
     assert_eq!(guidance["host_run_budget"]["unreported_requests"], 2);
     assert!(state.reported_tokens >= 100_000);
 }
+
+#[tokio::test]
+async fn preflight_avoids_an_unaffordable_search_after_checkpoint_restore() {
+    let mut current = state();
+    current.entries.push(JournalEntry::ToolExchange {
+        invocation_id: "saved".into(),
+        tool: "read".into(),
+        arguments: json!({}),
+        result: json!({"data":"source ".repeat(8000)}),
+    });
+    current.reported_tokens = 295004;
+    current.last_input_sample = Some((51000, 56000));
+    let mut restored: EngineState =
+        serde_json::from_value(serde_json::to_value(current).unwrap()).unwrap();
+    let mut p = policy();
+    p.max_reported_tokens = 300000;
+    let mut f = Fixture::new(vec![], vec![]);
+    assert_eq!(
+        run(
+            &mut f,
+            &mut restored,
+            &p,
+            "system",
+            &BTreeSet::new(),
+            &tools()
+        )
+        .await,
+        RunOutcome::Stopped(StopReason::TokenBudget)
+    );
+    assert!(f.requests.is_empty() && f.calls.is_empty());
+    assert_eq!(restored.reported_tokens, 295004);
+    assert_eq!(f.notices[0]["model_request_submitted"], false);
+}
+
+#[tokio::test]
+async fn smaller_projection_preserves_the_final_answer_and_caps_output_without_fake_usage() {
+    let mut p = policy();
+    p.requires_execution = false;
+    p.max_reported_tokens = 300000;
+    for supported in [true, false] {
+        p.recovery_output_cap_available = supported;
+        let mut current = state();
+        current.reported_tokens = 299600;
+        current.last_input_sample = Some((20000, 1_000_000));
+        let mut f = Fixture::new(vec![completion(vec![])], vec![]);
+        let outcome = run(
+            &mut f,
+            &mut current,
+            &p,
+            "system",
+            &BTreeSet::new(),
+            &tools(),
+        )
+        .await;
+        if supported {
+            assert_eq!(outcome, RunOutcome::Finished("done".into()));
+            assert!((1..400).contains(&f.requests[0].output_token_limit));
+            assert_eq!(current.reported_tokens, 299625);
+        } else {
+            assert_eq!(outcome, RunOutcome::Stopped(StopReason::TokenBudget));
+            assert!(f.requests.is_empty());
+        }
+    }
+}

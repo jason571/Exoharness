@@ -7,6 +7,7 @@ mod assistant_authorization;
 mod assistant_requests;
 mod assistant_writes;
 mod avatars;
+mod embedding;
 mod model_requests;
 mod model_test;
 mod model_writes;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 struct ConfigurationState {
     models: Arc<Models>,
     assistants: Arc<Assistants>,
+    avatar_previews: Arc<avatars::PreviewCache>,
     management: bool,
     identity: Option<Arc<exoharness_identity::AuthStore>>,
     workers: Arc<tokio::sync::Semaphore>,
@@ -81,7 +83,16 @@ pub fn configuration_router_with_runtime(
                 "/v1/scheduler-configuration",
                 get(scheduler::read).put(scheduler::save),
             )
+            .route(
+                "/v1/embedding-configuration",
+                get(embedding::read).put(embedding::save),
+            )
+            .route("/v1/embedding-configuration/test", post(embedding::test))
             .route("/v1/model-catalog", get(models::catalog))
+            .route(
+                "/v1/model-configuration/discover",
+                post(model_test::discover),
+            )
             .route("/v1/model-configuration", post(model_writes::configuration))
             .route("/v1/model-providers", post(model_writes::provider))
             .route(
@@ -133,6 +144,7 @@ pub fn configuration_router_with_runtime(
             store,
             models,
             assistants,
+            avatar_previews: Arc::default(),
             management,
             identity,
             workers: Arc::new(tokio::sync::Semaphore::new(4)),

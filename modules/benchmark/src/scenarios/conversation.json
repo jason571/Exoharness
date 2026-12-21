@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "conversation_revision_v1",
+  "purpose": "Check edits, superseded details and retained constraints over several turns.",
+  "tasks": [
+    {
+      "id": "train_edit",
+      "group": "revision",
+      "split": "train",
+      "turns": [
+        "记住订单代号 Q41、数量 17、颜色蓝色。只回答收到，不调用工具。",
+        "数量加 3，颜色改为红色。仅回复收到。",
+        "只返回订单 JSON，字段 code、quantity、color，颜色用中文。"
+      ],
+      "checks": [{"kind":"json_equals","fields":{"code":"Q41","quantity":20,"color":"红色"}}]
+    },
+    {
+      "id": "validation_edit",
+      "group": "revision",
+      "split": "validation",
+      "turns": [
+        "整理活动，不创建文件。地点 A2，人数 36，开始时间 14:00。仅回复收到。",
+        "时间推迟半小时，其他不变。仅回复收到。",
+        "人数改为 31。仅回复收到。",
+        "地点改为 C7。仅回复收到。",
+        "只返回最终 JSON，字段 room、count、start，时间用 HH:MM。"
+      ],
+      "checks": [{"kind":"json_equals","fields":{"room":"C7","count":31,"start":"14:30"}}]
+    },
+    {
+      "id": "test_edit",
+      "group": "revision",
+      "split": "test",
+      "turns": [
+        "跟踪两份设计稿。甲代号 R7，乙代号 M2。仅回复收到，不生成文件。",
+        "甲和乙都是 16 页。仅回复收到。",
+        "乙增加两页，甲不变。仅回复收到。",
+        "两份都使用蓝色。仅回复收到。",
+        "只把甲改成绿色。仅回复收到。",
+        "乙的代号改为 K8。仅回复收到。",
+        "甲减少一页。仅回复收到。",
+        "只返回乙的最终 JSON，字段 code、pages、color，颜色用中文。"
+      ],
+      "checks": [{"kind":"json_equals","fields":{"code":"K8","pages":18,"color":"蓝色"}}]
+    }
+  ]
+}

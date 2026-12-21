@@ -51,11 +51,20 @@ pub(super) async fn inspect(state: RegistryState, id: String) -> Result<Value, A
             super::skill_runtime::view(&state, id, record.revision, allowed && record.enabled).await
         }
         CapabilityKind::McpServer => {
-            let ready = record.enabled
+            let revision = record.revision;
+            let lookup = id.clone();
+            let has_tools = storage(state.registry.0.clone(), move |s| {
+                Ok(!s
+                    .discovered_counts(&RegistryAccess::Administrator, &[(lookup, revision)])?
+                    .is_empty())
+            })
+            .await?;
+            let ready = has_tools
+                && record.enabled
                 && allowed
                 && health.is_some_and(|h| h.status == HealthStatus::Healthy);
             Ok(
-                json!({"status":if ready{"ready"}else{"blocked"},"message":if ready{"MCP权限及标准连接验证通过；业务调用须由Run授权"}else{"MCP尚未完成启用、权限或连接验证"},"capability_id":id,"revision":record.revision,"runtime_ready":ready}),
+                json!({"status":if ready{"ready"}else{"blocked"},"message":if ready{"MCP权限及标准连接验证通过；业务调用须由Run授权"}else{"MCP尚未完成启用、权限或当前版本工具登记，请重新验证"},"capability_id":id,"revision":record.revision,"runtime_ready":ready}),
             )
         }
         CapabilityKind::ToolNode => Ok(
@@ -119,7 +128,12 @@ pub(super) async fn prepare(
     if kind == CapabilityKind::McpServer {
         state
             .mcp
-            .validate(RegistryAccess::Administrator, id.clone(), principal.id)
+            .validate_revision(
+                RegistryAccess::Administrator,
+                id.clone(),
+                principal.id,
+                Some(prepared_revision),
+            )
             .await?;
     } else if kind == CapabilityKind::Skill
         && let Some(runtime) = &state.runtime

@@ -310,3 +310,99 @@ async fn non_streaming_fallback_is_validated_without_fabricating_deltas() {
     assert_eq!(result.text, "OK");
     assert!(sink.0.is_empty());
 }
+
+#[tokio::test]
+async fn reasoning_effort_follows_the_selected_llm_and_preserves_deepseek_off() {
+    let fixture = Fixture::new(
+        "openai_compatible",
+        reply(delta("OK") + &ending("stop")),
+        RuntimePolicy::default(),
+    )
+    .await;
+    let mut legacy = fixture.models.catalog()["models"][0].clone();
+    legacy["model_id"] = json!("deepseek-flash");
+    legacy.as_object_mut().unwrap().remove("thinking");
+    fixture.models.save_model(legacy.clone(), None).unwrap();
+    let mut local = legacy;
+    local["name"] = json!("local");
+    local["model_id"] = json!("local-model");
+    for effort in ["none", "low", "medium", "high", "xhigh"] {
+        local["thinking"] = json!(effort);
+        fixture.models.save_model(local.clone(), None).unwrap();
+        let revision = fixture.models.revision();
+        fixture
+            .runtime
+            .complete_revision_stream(
+                "local",
+                revision,
+                request(),
+                CancellationToken::new(),
+                &mut Sink::default(),
+            )
+            .await
+            .unwrap();
+        let received = fixture.server.state.received.lock().unwrap();
+        let body = &received.last().unwrap().1;
+        assert_eq!(body["reasoning_effort"], effort);
+        assert_eq!(body["stream"], true);
+        assert!(body.get("thinking").is_none());
+    }
+    fixture.models.set_default("llm", None).unwrap();
+    let revision = fixture.models.revision();
+    fixture
+        .runtime
+        .complete_revision_stream(
+            "llm",
+            revision,
+            request(),
+            CancellationToken::new(),
+            &mut Sink::default(),
+        )
+        .await
+        .unwrap();
+    let received = fixture.server.state.received.lock().unwrap();
+    let (headers, body) = received.last().unwrap();
+    assert_eq!(body["model"], "deepseek-flash");
+    assert_eq!(body["reasoning_effort"], "none");
+    assert!(body.get("thinking").is_none());
+    assert!(headers.contains_key("authorization"));
+    assert_eq!(received.len(), 6);
+}
+
+#[tokio::test]
+async fn signed_image_keeps_tool_choice_and_streamed_calls_with_reasoning() {
+    use exoharness_model_runtime::{VisualInput, VisualUrl};
+    let body = frame(json!({"choices":[{"index":0,"delta":{
+        "reasoning_content":"internal",
+        "tool_calls":[{"index":0,"id":"call-1","type":"function","function":{
+            "name":"calculate","arguments":"{\"number\":20}"}}]
+    }}]})) + &ending("tool_calls");
+    let fixture = Fixture::new("openai_compatible", reply(body), RuntimePolicy::default()).await;
+    let mut model = fixture.models.catalog()["models"][0].clone();
+    model["thinking"] = json!("medium");
+    model["image_input"] = json!(true);
+    fixture.models.save_model(model, None).unwrap();
+    let mut req = request();
+    req.tools.push(Tool {
+        name: "calculate".into(),
+        description: "Calculate from the image".into(),
+        input_schema: json!({"type":"object","properties":{"number":{"type":"integer"}}}),
+    });
+    req.tool_choice = ToolChoice::Required;
+    let url = "https://media.example.test/one.jpg?expires=1&signature=test";
+    let visual = VisualInput { message: 1, urls: vec![VisualUrl::Image(url.into())] };
+    let mut sink = Sink::default();
+    let result = fixture.runtime.stream_with_visuals(
+        "llm", fixture.models.revision(), req, CancellationToken::new(), &mut sink, Some(visual)
+    ).await.unwrap();
+    assert!(sink.0.is_empty());
+    assert_eq!(result.calls.len(), 1);
+    assert_eq!(result.calls[0].arguments, json!({"number":20}));
+    let received = fixture.server.state.received.lock().unwrap();
+    let payload = &received[0].1;
+    assert_eq!(payload["messages"][1]["content"][1]["image_url"]["url"], url);
+    assert_eq!(payload["thinking"].get("type"), None);
+    assert_eq!(payload["reasoning_effort"], "medium");
+    assert_eq!(payload["tool_choice"], "required");
+    assert_eq!(payload["tools"][0]["function"]["name"], "calculate");
+}

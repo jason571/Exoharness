@@ -11,6 +11,8 @@ pub(crate) fn notice(code: &str) -> Value {
             code,
             "目前没有获得完成这项任务所需的技能权限，请联系管理员开放相应技能。已完成内容已保留。",
         ),
+        "delivery_unavailable" => (code,"文件暂时无法下载，生成记录已保留，无需重复提交。"),
+        "model_output_limit" => (code, "模型单次输出达到上限，当前步骤未完成。已完成的内容已保留。"),
         "service_unavailable" => (
             code,
             "所需能力暂时不可用，暂时无法完成这项任务。已完成内容已保留。",
@@ -19,10 +21,9 @@ pub(crate) fn notice(code: &str) -> Value {
             code,
             "已有任务的最终结果暂时无法确认。已完成内容已保留，无需重复提交。",
         ),
-        "task_scope_limited" => (
-            code,
-            "当前能力暂时无法处理完整任务，请缩小未完成部分的范围。已完成内容已保留。",
-        ),
+        "task_scope_limited" => (code, "本次处理已达到执行限制，任务未完成。"),
+        "execution_limit_reached" => (code, "本次处理已达到执行限制，任务未完成。"),
+        "tool_call_failed" => (code, "工具调用失败，未能完成本次任务。"),
         "task_processing_limited" => (
             code,
             "这次任务暂时未能完成，已保存的内容会保留。你可以继续完成未完成的部分。",
@@ -135,6 +136,10 @@ pub(crate) fn event(mut payload: Value) -> Option<Value> {
                 "message":progress_message(&payload["message"])}),
             )
         }
+        Some("task_progress") => Some(json!({
+            "type":"task_progress", "percent":payload["percent"], "completed":payload["completed"],
+            "total":payload["total"], "stage":progress_message(&payload["stage"])
+        })),
         Some("complete") => {
             response(&mut payload["response"]);
             Some(payload)
@@ -142,8 +147,26 @@ pub(crate) fn event(mut payload: Value) -> Option<Value> {
         _ => Some(payload),
     }
 }
+pub(crate) fn task_result(mut value: Value) -> Value {
+    response(&mut value);
+    if !value.is_null() {
+        return json!({
+            "answer":value["answer"].take(),
+            "artifacts":value["artifacts"].take(),
+            "public_notice":value["public_notice"].take()
+        });
+    }
+    value
+}
+
 fn response(value: &mut Value) {
     if let Some(object) = value.as_object_mut() {
+        // Old runs stored the generic outage notice even on a confirmed length stop.
+        if object.get("model_error").and_then(|e| e.get("kind")).and_then(Value::as_str) == Some("OutputLimit")
+            && object.get("public_notice").and_then(|n| n.get("code")).and_then(Value::as_str) == Some("service_unavailable")
+        {
+            object.insert("public_notice".into(), notice("model_output_limit"));
+        }
         object.remove("model_error");
         if let Some(public) = object.get_mut("public_notice") {
             *public = selected(public);
@@ -154,6 +177,7 @@ pub(crate) fn history(value: &mut Value) {
     for field in ["turns", "active_turns"] {
         if let Some(turns) = value[field].as_array_mut() {
             for turn in turns {
+                response(&mut turn["response"]);
                 if turn["run_status"] == "failed" || turn["run_status"] == "recoverable" {
                     let public = selected(&turn["response"]["public_notice"]);
                     turn["run_error"] = public["message"].clone();
@@ -161,7 +185,6 @@ pub(crate) fn history(value: &mut Value) {
                         turn["response"]["public_notice"] = public;
                     }
                 }
-                response(&mut turn["response"]);
             }
         }
     }

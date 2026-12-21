@@ -98,7 +98,7 @@ impl InitialDiscovery {
             index["catalog_retrieval"] =
                 json!({"tool":"search_capabilities","arguments":{"query":"","kind":"capability"}});
             index["note"] = json!(
-                "Listed services remain authorized candidates; their descriptions and tools are deferred, not unavailable. Use a listed service ID to discover its tools, or rediscover full summaries when needed. A selected authoring tool does not imply that retrieval or other listed services are absent. Live schemas remain complete."
+                "Use already loaded tools directly. Other listed services remain available through scoped discovery."
             );
             let roots: BTreeSet<_> = current
                 .iter()

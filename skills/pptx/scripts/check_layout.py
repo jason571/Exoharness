@@ -1,7 +1,8 @@
-"""Read-only PPT geometry checks; not a claim of visual or factual correctness."""
+"""Read-only PPT geometry and text-integrity checks; not a visual review."""
 import argparse
 import json
 import math
+import re
 import unicodedata
 import zipfile
 from collections import defaultdict
@@ -10,6 +11,10 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 EMU = 914400
+
+
+def has_han(value):
+    return any("\u3400" <= char <= "\u9fff" for char in value)
 
 
 def broken_text_code(text):
@@ -51,6 +56,10 @@ def broken_text_code(text):
                 run.append(char)
         if reversed_cjk(run, encoding):
             return 'reversible_cjk_mojibake'
+    # Retain the earlier fragment check for runs bounded by other Latin text.
+    for fragment in re.findall(r"[^\x00-\x7f]{4,}", text):
+        if any(reversed_cjk(fragment, encoding) for encoding in ('latin-1', 'cp1252')):
+            return 'reversible_cjk_mojibake'
     return None
 
 
@@ -82,6 +91,23 @@ def inspect(path, no_images=False, table_overlap=False):
         text_boxes = []
         table_boxes = []
         for shape, box, rotated in shapes(slide.shapes):
+            text_sources = []
+            if shape.has_text_frame:
+                text_sources.append((shape.text_frame.text, None))
+            if shape.has_table:
+                for row_number, row in enumerate(shape.table.rows, 1):
+                    for column_number, cell in enumerate(row.cells, 1):
+                        text_sources.append((cell.text, [row_number, column_number]))
+            for value, cell_location in text_sources:
+                code = broken_text_code(value)
+                if code:
+                    code = {'replacement_character': 'replacement_character_in_text',
+                            'control_character': 'control_character_in_text',
+                            'reversible_cjk_mojibake': 'mojibake_chinese_text'}.get(code, code)
+                    error = {"slide": page, "shape": shape.shape_id, "code": code}
+                    if cell_location is not None:
+                        error["table_cell"] = cell_location
+                    errors.append(error)
             if table_overlap and shape.has_table and not rotated:
                 x, y, w, h = box
                 # Some generators leave a 1-inch graphicFrame while row heights
@@ -117,6 +143,31 @@ def inspect(path, no_images=False, table_overlap=False):
                                    "text_box_inches": [round(v, 3) for v in (x, y, w, h)],
                                    "table_box_inches": [round(v, 3) for v in (tx, ty, tw, th)]})
 
+        # New decks use the strict table check. LibreOffice can render Noto on
+        # this server while a recipient's Office shows missing CJK glyphs in
+        # precisely the same editable table. Text extraction alone misses it.
+        for table_shape, _ in table_boxes:
+            nonportable_cells = set()
+            wrong_language_cells = set()
+            for row_number, row in enumerate(table_shape.table.rows, 1):
+                for column_number, cell in enumerate(row.cells, 1):
+                    for paragraph in cell.text_frame.paragraphs:
+                        for run in paragraph.runs:
+                            if not has_han(run.text):
+                                continue
+                            font = run.font.name
+                            if font is None or font.casefold() == "noto sans cjk sc":
+                                nonportable_cells.add((row_number, column_number))
+                            properties = run._r.rPr
+                            if properties is None or properties.get("lang") != "zh-CN":
+                                wrong_language_cells.add((row_number, column_number))
+            for code, cells in (("cjk_table_font_not_portable", nonportable_cells),
+                                ("cjk_table_language_mismatch", wrong_language_cells)):
+                if cells:
+                    errors.append({"slide": page, "shape": table_shape.shape_id,
+                                   "code": code, "affected_cell_count": len(cells),
+                                   "example_cells": [list(cell) for cell in sorted(cells)[:3]]})
+
         # A mass of identical text rectangles catches the dropped-options bug.
         # Two deliberately layered labels/shadows and shape backgrounds are not
         # errors; neither are chart labels or merely intersecting text boxes.
@@ -129,7 +180,7 @@ def inspect(path, no_images=False, table_overlap=False):
 
     return {"status": "failed" if errors else "passed", "slides": len(deck.slides),
             "error_count": len(errors), "errors": errors[:24], "warning_count": len(warnings), "warnings": warnings[:12],
-            "scope": "Geometry and optional image policy only; not font fit, visual aesthetics or factual verification."}
+            "scope": "Geometry, text integrity, new-deck CJK table portability and optional image policy; not font fit, visual aesthetics or factual verification."}
 
 
 def main():

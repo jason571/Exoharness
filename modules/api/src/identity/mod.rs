@@ -4,6 +4,7 @@
 
 //! Identity HTTP adapters are separate from execution and configuration services.
 mod accounts;
+pub(crate) mod choices;
 mod capabilities;
 mod errors;
 mod password_reset;
@@ -90,6 +91,7 @@ pub fn identity_router_with_public_url(
                 get(capabilities::jobs),
             )
             .route("/v1/account", get(accounts::account))
+            .route("/v1/account/assistants", get(choices::available).put(choices::select))
             .route("/v1/account/profile", put(accounts::profile))
             .route("/v1/account/password", put(accounts::password)),
     }

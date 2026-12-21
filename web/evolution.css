@@ -1,0 +1,379 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.evo {
+  max-width: 1330px;
+  padding-bottom: 48px;
+}
+.evo [hidden],
+.evo #notice:empty,
+.evo #selected:empty {
+  display: none !important;
+}
+.evo :is(h1, h2, p) {
+  margin: 0;
+}
+.evo h2 {
+  font-size: 17px;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+}
+.evo :is(p, small) {
+  color: var(--muted);
+  line-height: 1.65;
+  font-size: 13px;
+}
+.evo p.eyebrow,
+.evo :is(a:not(.button), .on) {
+  color: var(--green) !important;
+}
+.evo p.eyebrow {
+  letter-spacing: 0.16em;
+  font-size: 11px;
+}
+.evo .management-heading {
+  margin: 20px 0 16px;
+  flex-direction: row;
+  align-items: center;
+}
+.evo a.button.primary {
+  color: #fff !important;
+  background: var(--green);
+  border-color: transparent;
+  display: inline-flex;
+  align-items: center;
+}
+.evo .line,
+.evo .actions,
+.evo .switch,
+.evo .tabs,
+.evo #selected {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.evo .line,
+.evo .switch {
+  justify-content: space-between;
+}
+.evo .line {
+  font-size: 14px;
+}
+.evo .line > span:not(.tag) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.evo .tabs {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+  gap: 0 22px;
+}
+.evo .tabs a {
+  padding: 12px 1px;
+  border-bottom: 2px solid transparent;
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--muted) !important;
+}
+.evo .tabs a:is([aria-current], :hover) {
+  border-color: var(--green);
+  color: var(--green) !important;
+}
+.evo fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.evo .columns,
+.evo .pair,
+.evo #metrics {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.evo #metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 18px;
+}
+.evo article,
+.evo .tile {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evo article {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.evo .columns > article {
+  margin-bottom: 18px;
+}
+.evo .tile {
+  display: grid;
+  gap: 10px;
+}
+.evo .tile strong {
+  font-size: clamp(20px, 2.1vw, 31px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.evo .tag,
+.evo .chip {
+  border-radius: 40px;
+  padding: 5px 11px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 12px;
+  border: 1px solid var(--line);
+}
+.evo .on {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.evo .warn,
+.evo #notice.error {
+  color: var(--red) !important;
+}
+.evo .row {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+  display: grid;
+  gap: 9px;
+}
+.evo .row:first-child {
+  border: 0;
+  padding-top: 0;
+}
+.evo .row:last-child {
+  padding-bottom: 0;
+}
+.evo .empty {
+  padding: 26px 12px;
+  text-align: center;
+  background: var(--surface-strong);
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+}
+.evo label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text);
+  min-width: 0;
+}
+.evo :is(input:not([type="checkbox"]), select) {
+  color: var(--text);
+  background: var(--surface-strong);
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  min-height: 42px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+}
+.evo .switch {
+  flex-wrap: nowrap;
+  cursor: pointer;
+  gap: 18px;
+}
+.evo .switch small {
+  display: block;
+  margin-top: 5px;
+}
+/* Match the management palette's input specificity without changing other forms. */
+.evo #config .switch input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 40px;
+  height: 23px;
+  background: var(--line-strong);
+  border: 0;
+  border-radius: 18px;
+  cursor: pointer;
+  padding: 3px;
+  margin: 0;
+}
+.evo input[role="switch"]::before {
+  display: block;
+  content: "";
+  width: 17px;
+  height: 17px;
+  background: var(--text);
+  border-radius: 100%;
+}
+.evo #config .switch input[role="switch"]:checked {
+  background: var(--green);
+}
+.evo input[role="switch"]:checked::before {
+  transform: translateX(17px);
+  background: var(--bg);
+}
+.evo :disabled:not(fieldset) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.evo .save {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  z-index: 2;
+}
+.evo #dirty {
+  color: var(--amber);
+  margin-right: auto;
+  font-size: 13px;
+}
+.evo #notice {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--green);
+}
+.evo #accounts {
+  max-height: 155px;
+  overflow: auto;
+}
+.evo #accounts label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+}
+.evo #accounts input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green-strong);
+}
+.evo pre {
+  color: var(--text);
+  background: var(--surface-strong);
+  white-space: pre-wrap;
+  max-height: 340px;
+  overflow: auto;
+  padding: 14px;
+  line-height: 1.65;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.evo details summary {
+  cursor: pointer;
+  color: var(--green);
+  font-size: 14px;
+}
+.evo progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--green-strong);
+}
+.evo .actions .button,
+.evo .line .button {
+  min-height: 36px;
+  height: auto;
+  font-size: 13px;
+  padding: 8px 13px;
+}
+@media (max-width: 850px) {
+  .evo .columns {
+    display: block;
+  }
+  .evo #metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .evo article,
+  .evo .tile {
+    padding: 16px;
+  }
+  .evo .pair,
+  .evo #metrics {
+    gap: 10px;
+  }
+}
+@media (max-width: 540px) {
+  .evo .tabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .evo .tabs a {
+    font-size: 13px;
+  }
+  .evo .management-heading {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .evo h1 {
+    font-size: 23px;
+  }
+  .evo .actions {
+    gap: 6px;
+  }
+  .evo .pair {
+    grid-template-columns: 1fr;
+  }
+  .evo .save {
+    flex-wrap: wrap;
+  }
+  .evo #dirty {
+    width: 100%;
+  }
+}
+.evo #sample-search {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(180px, 3fr) auto;
+  gap: 10px;
+}
+.evo #samples :is(b, span, p) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.evo #sample-content {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.evo .excerpt {
+  display: grid;
+  gap: 10px;
+  background: var(--surface-strong);
+  padding: 14px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.evo .excerpt.target {
+  border: 1px solid var(--green);
+}
+.evo .excerpt b {
+  font-weight: 400;
+}
+.evo #samples textarea {
+  width: 100%;
+  min-height: 105px;
+  resize: vertical;
+  border-radius: 10px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-strong);
+  color: var(--text);
+  font: inherit;
+}
+@media (max-width: 640px) {
+  .evo #sample-search {
+    grid-template-columns: 1fr auto;
+  }
+  .evo #sample-query {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+  .evo #sample-search button {
+    grid-area: 1/2;
+  }
+}

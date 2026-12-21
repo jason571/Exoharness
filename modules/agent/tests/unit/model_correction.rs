@@ -356,3 +356,49 @@ async fn large_discovery_metadata_does_not_enter_cursor_or_change_business_recor
             .contains("RECOGNITION ONLY")
     );
 }
+
+#[tokio::test]
+async fn unloaded_tool_correction_restores_only_active_skill_schemas_once() {
+    use sha2::{Digest, Sha256};
+    let mut d = Fixture::new(
+        vec![completion(vec![proposal("fix")]), completion(vec![])],
+        vec![receipt("fresh", ReceiptState::Completed)],
+    );
+    d.project_workflow_stage = true;
+    d.model_failures
+        .insert(1, failure(true, Some(ModelCorrection::ToolNotLoaded)));
+    let mut s = state();
+    let source = "verified instructions";
+    s.entries.push(JournalEntry::ToolExchange{invocation_id:"guide".into(),tool:"read_skill".into(),arguments:json!({"id":"skill"}),result:json!({"id":"skill","revision":2,"content":source,"_host_skill_context":{"version":1,"id":"skill","revision":2,"content_sha256":format!("{:x}",Sha256::digest(source.as_bytes())),"auto_activate_entry":true,"workflow_tools":["registered-tool","render","inactive"],"evidence_stage":{"sources":["registered-tool"],"reads":1,"next":["render"]}}})});
+    s.entries.push(JournalEntry::ToolExchange{invocation_id:"r".into(),tool:"registered-tool".into(),arguments:json!({"query":"facts"}),result:json!({"_host_readable_result":{"reader":"read_execution_result","run_id":"run","invocation_id":"r"},"structuredContent":{"results":[{"url":"https://example.org","content":"evidence"}]}})});
+    let mut active = tools();
+    for n in ["render", "unrelated"] {
+        let mut t = active[0].clone();
+        t.name = n.into();
+        active.push(t);
+    }
+    assert_eq!(
+        run(
+            &mut d,
+            &mut s,
+            &policy(),
+            "system",
+            &BTreeSet::new(),
+            &active
+        )
+        .await,
+        RunOutcome::Finished("done".into())
+    );
+    assert_eq!(d.requests[0].tools.len(), 1);
+    assert_eq!(
+        d.requests[1]
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["render", "registered-tool"]
+    );
+    assert_eq!(d.calls.len(), 1);
+    assert_eq!(s.model_corrections, 1);
+    assert!(s.recovery_tokens > 0);
+}

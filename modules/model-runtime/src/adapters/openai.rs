@@ -26,12 +26,12 @@ pub(super) fn build(binding: &ModelBinding, request: &ChatRequest) -> Result<Wir
         Message::ToolResult {call_id,content,..}=>json!({"role":"tool","tool_call_id":call_id,"content":content}),
     }).collect::<Vec<_>>();
     let mut body = json!({"model":binding.model["model_id"],"messages":messages,"stream":false});
-    // Explicit off must reach the wire, rather than leave a reasoning preset
-    // enabled upstream. This is the configured compatible API dialect, not a
-    // model-name or host-name exception.
-    if binding.model["thinking"] == "none" {
-        body["reasoning_effort"] = json!("none");
+    // Preserve explicit off even on upstreams that default to reasoning.
+    let effort = binding.model["thinking"].as_str().unwrap_or("none");
+    if !matches!(effort, "none" | "low" | "medium" | "high" | "xhigh") {
+        return Err(ModelError::new(ErrorKind::Unsupported));
     }
+    body["reasoning_effort"] = json!(effort);
     let token_field = binding.provider["output_token_parameter"]
         .as_str()
         .unwrap_or("max_tokens");
@@ -68,6 +68,7 @@ pub(super) fn build(binding: &ModelBinding, request: &ChatRequest) -> Result<Wir
         url: base(binding, "/chat/completions")?,
         headers,
         body,
+        files: Vec::new(),
     })
 }
 pub(super) fn parse(value: Value) -> Result<Completion> {

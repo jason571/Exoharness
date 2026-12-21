@@ -1,18 +1,19 @@
 {
   "name": "exoharness-web-console",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run typecheck && npm run build:models && npm run build:agents && npm run build:knowledge && npm run build:chat && npm run build:settings && npm run build:i18n && npm run build:external",
+    "build": "npm run typecheck && npm run build:models && npm run build:agents && npm run build:knowledge && npm run build:chat && npm run build:settings && npm run build:i18n && npm run build:external && npm run build:evolution",
+    "build:evolution": "esbuild src/evolution.ts --bundle --format=iife --target=es2022 --outfile=../web/evolution.js",
     "build:external": "esbuild src/external-applications.ts --bundle --format=iife --target=es2022 --outfile=../web/external-applications.js && esbuild src/external-conversations.ts --bundle --format=iife --target=es2022 --outfile=../web/external-conversations.js",
     "build:i18n": "esbuild src/i18n.ts --bundle --format=iife --target=es2022 --outfile=../web/i18n.js",
     "typecheck": "tsc --noEmit",
     "build:models": "esbuild src/models.ts --bundle --format=iife --target=es2022 --outfile=../web/models.js",
     "build:agents": "esbuild src/agents.ts --bundle --format=iife --target=es2022 --outfile=../web/agents.js",
     "build:knowledge": "esbuild src/admin-knowledge.ts --bundle --format=iife --target=es2022 --outfile=../web/knowledge.js",
-    "build:chat": "esbuild src/chat.ts --bundle --format=iife --target=es2022 --loader:.png=dataurl --outfile=../web/chat.js",
-    "build:settings": "esbuild src/portal-settings.ts --bundle --format=iife --target=es2022 --loader:.png=dataurl --outfile=../web/portal-settings.js",
+    "build:chat": "esbuild src/chat.ts --bundle --format=iife --target=es2022 --minify --outfile=../web/chat.js",
+    "build:settings": "esbuild src/portal-settings.ts --bundle --format=iife --target=es2022 --minify --outfile=../web/portal-settings.js",
     "test:capability-install": "node --experimental-strip-types tests/capability-install.test.mjs"
   },
   "dependencies": {

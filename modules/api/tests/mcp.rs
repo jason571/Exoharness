@@ -231,6 +231,10 @@ async fn pure_import_authorization_discovery_rotation_and_deletion_preserve_old_
     );
     let (_, stale) = call(&f, "GET", &format!("{path}/tools"), ADMIN, json!({})).await;
     assert_eq!(stale, json!([]));
+    let count=server.state.requests.lock().unwrap().len();
+    let (conflict,_)=call(&f,"POST",&format!("{path}/validate"),ADMIN,json!({"confirm":true,"expected_revision":2})).await;
+    assert_eq!(conflict, StatusCode::CONFLICT);
+    assert_eq!(server.state.requests.lock().unwrap().len(),count);
     assert_eq!(
         call(
             &f,
@@ -428,4 +432,62 @@ async fn output_origins_update_requires_admin_and_current_revision_and_retains_g
     let (_,same)=call(&f,"PUT",&route,ADMIN,json!({"expected_revision":revision+1,"artifact_origins":["https://media.example"]})).await;
     assert_eq!(same["revision"],after["revision"]);
     assert!(server.state.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn empty_or_missing_discovery_never_marks_a_service_ready() {
+    let f = fixture().await;
+    let server = protocol::server(protocol::StateData {
+        empty_tools: true,
+        ..Default::default()
+    })
+    .await;
+    let (_, imported) = call(
+        &f,
+        "POST",
+        "/v1/imports/manifest",
+        ADMIN,
+        input(&server.url),
+    )
+    .await;
+    let id = imported["capabilities"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/v1/capabilities/{id}");
+    assert_eq!(
+        call(
+            &f,
+            "PUT",
+            &format!("{path}/permissions/network.egress"),
+            ADMIN,
+            json!({"decision":"allow","expected_revision":1})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, result) = call(
+        &f,
+        "POST",
+        &format!("{path}/preparation"),
+        ADMIN,
+        json!({"expected_revision":1,"confirm":true}),
+    )
+    .await;
+    assert_eq!(result["status"], "blocked", "{result}");
+    let (_, health) = call(&f, "GET", &format!("{path}/health"), ADMIN, json!({})).await;
+    assert_eq!(health["status"], "unavailable");
+    let (_, overview) = call(&f, "GET", "/v1/capabilities/overview", ADMIN, json!({})).await;
+    assert_eq!(overview[0]["availability"]["available"], false);
+    assert_eq!(overview[0]["availability"]["tool_count"], 0);
+    assert!(
+        server
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["method"] != "tools/call")
+    );
 }

@@ -2,113 +2,442 @@
 <!-- Copyright (C) 2026 Jason Yang <flyangqn@gmail.com> | SPDX-License-Identifier: AGPL-3.0-only | Commercial licensing: flyangqn@gmail.com -->
 
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>模型配置 · ExoHarness</title>
-  <script src="/assets/management-theme.js"></script>
-  <link rel="stylesheet" href="/assets/styles.css">
-  <link rel="stylesheet" href="/assets/management-theme.css">
-  <script src="/assets/auth.js" defer></script>
-  <script src="/assets/models.js" defer></script>
-<script src="/assets/i18n.js" defer></script></head>
-<body>
-  <div class="ambient ambient-one"></div>
-  <div class="ambient ambient-two"></div>
-  <header class="topbar management-header">
-    <a class="brand" href="/services" aria-label="ExoHarness 技能中心">
-      <span class="brand-mark" aria-hidden="true">EH</span>
-      <span><strong>ExoHarness</strong><small>Capability Console</small></span>
-    </a>
-    <nav class="main-nav" aria-label="主导航">
-      <a href="/services">技能中心</a>
-      <a href="/imports">技能导入</a>
-      <a class="active" href="/models">模型配置</a>
-      <a href="/agents" data-admin-only>智能助理</a>
-      <a href="/knowledge" data-admin-only>资料管理</a>
-      <a href="/trace" data-admin-only>Trace</a>
-    </nav>
-    <div class="service-state"><span id="service-dot" class="status-dot"></span><span id="service-label">正在连接服务</span></div>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>模型配置 · ExoHarness</title>
+    <script src="/assets/management-theme.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <link rel="stylesheet" href="/assets/management-theme.css" />
+    <link rel="stylesheet" href="/assets/models.css" />
+    <script src="/assets/auth.js" defer></script>
+    <script src="/assets/models.js" defer></script>
+    <script src="/assets/i18n.js" defer></script>
+  </head>
+  <body>
+    <div class="ambient ambient-one"></div>
+    <div class="ambient ambient-two"></div>
+    <header class="topbar management-header">
+      <a class="brand" href="/services" aria-label="ExoHarness 技能中心">
+        <span class="brand-mark" aria-hidden="true">EH</span>
+        <span><strong>ExoHarness</strong><small>Capability Console</small></span>
+      </a>
+      <nav class="main-nav" aria-label="主导航">
+        <a href="/services">技能中心</a>
+        <a href="/imports">技能导入</a>
+        <a class="active" href="/models">模型配置</a>
+        <a href="/agents" data-admin-only>智能助理</a>
+        <a href="/knowledge" data-admin-only>资料管理</a>
+        <a href="/trace" data-admin-only>Trace</a>
+      </nav>
+      <div class="service-state">
+        <span id="service-dot" class="status-dot"></span><span id="service-label">正在连接服务</span>
+      </div>
+    </header>
 
-  <main class="page model-settings-page">
-    <section class="model-page-heading">
-      <div><p class="eyebrow">模型设置</p><h1>模型配置</h1><p>按能力类型配置模型。启用后，LLM 负责对话推理，TTS 等生成模型可由用户端按需调用。</p></div>
-      <div class="phase-card"><span>当前启用配置</span><strong id="default-model-summary">LLM — · TTS —</strong><small>用于正式用户端的对话与任务</small></div>
-    </section>
+    <main class="page model-settings-page">
+      <section class="mc-heading">
+        <div>
+          <p class="eyebrow">MODEL SERVICES</p>
+          <h1>模型配置</h1>
+        </div>
+        <button id="new-model" type="button" class="button primary" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>添加模型
+        </button>
+      </section>
+      <div id="default-model-summary" class="mc-current" aria-live="polite"></div>
+      <article id="model-library" class="panel">
+        <div class="mc-bar">
+          <div id="model-filters" role="group" aria-label="模型类型">
+            <button data-kind="all" aria-pressed="true">全部配置</button><button data-kind="llm">LLM</button
+            ><button data-kind="asr">ASR</button><button data-kind="tts">TTS</button>
+          </div>
+          <label class="mc-search"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.6" />
+              <path d="m15 15 6 6" /></svg
+            ><input type="search" id="model-search" aria-label="搜索模型" placeholder="搜索模型或接口"
+          /></label>
+        </div>
+        <div class="mc-row mc-caption">
+          <span>模型名称</span><span>接入方式</span><span>状态</span><span>操作</span>
+        </div>
+        <div id="model-list" aria-live="polite">正在读取模型配置…</div>
+        <div class="mc-foot">
+          <span id="model-count"></span><span>每类可保存多个配置，切换只影响同类模型。</span>
+        </div>
+      </article>
+      <details class="panel embedding-panel" data-admin-only id="embedding-panel">
+        <summary>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" />
+          </svg>
+          <span class="embedding-title"
+            ><strong>Embedding 向量模型</strong><small>历史对话语义检索</small></span
+          >
+          <span class="embedding-summary"
+            ><b id="embedding-current">读取配置中</b><span class="count-badge">1024 维</span></span
+          >
+          <span class="embedding-toggle"
+            ><span>配置</span
+            ><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="m5 8 5 5 5-5" /></svg
+          ></span>
+        </summary>
+        <form id="embedding-form" class="stack-form">
+          <fieldset id="embedding-fields" disabled>
+            <div class="embedding-row">
+              <label
+                >接入方式<select id="embedding-mode">
+                  <option value="local">本地部署</option>
+                  <option value="api">API 调用</option>
+                </select></label
+              >
+              <label data-embedding-mode="local"
+                >执行设备<select id="embedding-device">
+                  <option value="cpu">CPU</option>
+                  <option value="gpu">GPU · NVIDIA CUDA</option>
+                </select></label
+              >
+              <label id="embedding-gpu-field" hidden
+                >显卡编号<input
+                  id="embedding-gpu"
+                  type="number"
+                  required
+                  min="0"
+                  max="65535"
+                  step="1"
+                  value="0"
+              /></label>
+              <label data-embedding-mode="api" hidden
+                >模型名称<input
+                  id="embedding-model"
+                  required
+                  maxlength="256"
+                  placeholder="BAAI/bge-large-zh-v1.5"
+              /></label>
+            </div>
+            <label data-embedding-mode="local"
+              >服务端模型目录<input
+                id="embedding-directory"
+                required
+                maxlength="4096"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="/path/to/bge-large-zh-v1.5"
+              /><small>使用含有 bge.onnx 和 vocab.txt 的 BGE 目录。GPU 模式会验证 CUDA 实际执行。</small></label
+            >
+            <div class="embedding-row" data-embedding-mode="api" hidden>
+              <label
+                >完整接口地址<input
+                  id="embedding-endpoint"
+                  type="url"
+                  required
+                  maxlength="2048"
+                  placeholder="https://example.com/v1/embeddings"
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <label
+                >API Key<input
+                  id="embedding-key"
+                  type="password"
+                  maxlength="8192"
+                  autocomplete="new-password"
+                  placeholder="可选"
+              /></label>
+            </div>
+            <label class="embedding-clear" id="embedding-clear-field" hidden
+              ><input type="checkbox" id="embedding-clear" />清除已保存的密钥</label
+            >
+            <p data-embedding-mode="api" class="panel-copy" hidden>
+              使用 OpenAI 兼容的批量向量接口。启用后，当前检索问题和同会话的旧提问摘录会发送至该接口。更换地址后需重新填写密钥。
+            </p>
+            <div class="embedding-actions">
+              <button type="button" class="button secondary" id="embedding-test">测试连接</button>
+              <button type="submit" class="button primary">验证并保存</button>
+            </div>
+          </fieldset>
+          <div class="embedding-result">
+            <span role="status" id="embedding-result"></span><small id="embedding-time"></small
+            ><button type="button" class="button secondary" id="embedding-reload">重新加载</button>
+          </div>
+        </form>
+      </details>
 
-    <section class="model-management-grid">
-      <article class="panel unified-model-config">
-        <div class="panel-header"><div><h2 id="model-form-title">添加模型配置</h2><p class="panel-copy">每种类型可以保存多个配置，并独立启用一个；不同类型互不影响。</p></div></div>
+      <dialog id="model-editor" aria-labelledby="model-form-title">
+        <div class="mc-dialog-head">
+          <h2 id="model-form-title">添加模型配置</h2>
+          <button id="close-editor" aria-label="关闭" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          </button>
+        </div>
         <form id="model-config-form" class="stack-form">
-          <label>接口配置名称<input id="provider-name" required maxlength="128" list="provider-names" value="default-api" placeholder="例如 aliyun-tts-http"><small>不同 TTS 接口使用不同名称，保存新接口不会覆盖已配置的服务和密钥。</small></label>
-          <datalist id="provider-names"></datalist>
-
           <section class="config-form-section">
-            <div class="config-section-heading"><span>01</span><div><h3>模型类型</h3><p>先选择能力类型，页面只显示该类型需要的配置。</p></div></div>
-            <label>模型类型<select id="model-type" required><option value="llm">LLM · 大语言模型</option><option value="tts">TTS · 文字转语音</option><option value="asr">ASR · 语音转文字</option></select></label>
+            <div class="form-row">
+              <label
+                >接入方式<select id="model-mode">
+                  <option value="local">本地部署</option>
+                  <option value="api" selected>API 调用</option>
+                </select></label
+              >
+              <label
+                >模型类型<select id="model-type" required>
+                  <option value="llm">LLM · 大语言模型</option>
+                  <option value="tts">TTS · 文字转语音</option>
+                  <option value="asr">ASR · 语音转文字</option>
+                </select></label
+              >
+            </div>
           </section>
 
           <section class="config-form-section">
-            <div class="config-section-heading"><span>02</span><div><h3>接口连接</h3><p id="connection-section-copy">连接 LLM 服务所需的信息。</p></div></div>
-            <div class="form-row">
-              <label>API 协议<select id="provider-api" required><option value="openai_compatible" data-model-type="llm">OpenAI 兼容接口</option><option value="anthropic" data-model-type="llm">Anthropic 接口</option><option value="volcengine_tts_sse" data-model-type="tts">火山引擎 TTS · SSE v3</option><option value="aliyun_qwen_tts_http" data-model-type="tts">阿里云千问 TTS · 非实时 HTTP</option><option value="aliyun_qwen_audio_tts_websocket" data-model-type="tts">阿里云 Qwen-Audio TTS · 实时 WebSocket</option><option value="openai_transcription" data-model-type="asr">OpenAI 兼容 · 音频转录</option></select></label>
-              <label>API Key<input id="provider-api-key" type="password" required autocomplete="new-password" placeholder="请输入 API Key"><small id="provider-api-key-help">保存后不会回显明文</small></label>
+            <div class="config-section-heading">
+              <span>01</span>
+              <div>
+                <h3>接口连接</h3>
+                <p id="connection-section-copy">连接 LLM 服务所需的信息。</p>
+              </div>
             </div>
-            <label>API 地址<input id="provider-base-url" required value="https://api.openai.com/v1"><small id="provider-base-url-help">例如 https://api.openai.com/v1</small></label>
-            <label id="provider-output-token-field">输出长度控制<select id="provider-output-token-parameter"><option value="">保持现有协议</option><option value="omit">不发送输出上限（由模型服务决定）</option><option value="max_completion_tokens">max_completion_tokens</option><option value="max_tokens">max_tokens</option></select><small>不发送上限时，模型服务自身的输出限制仍然有效。仅适用于支持省略该参数的兼容接口。</small></label>
+            <div class="form-row">
+              <label
+                >接口配置名称<input
+                  id="provider-name"
+                  required
+                  maxlength="128"
+                  list="provider-names"
+                  autocomplete="off" /><datalist id="provider-names"></datalist
+              ></label>
+              <label
+                >API 协议<select id="provider-api" required>
+                  <option value="openai_compatible" data-model-type="llm">OpenAI 兼容接口</option>
+                  <option value="anthropic" data-model-type="llm">Anthropic 接口</option>
+                  <option value="openai_speech" data-model-type="tts">OpenAI 兼容 · 语音合成</option>
+                  <option value="volcengine_tts_sse" data-model-type="tts">火山引擎 TTS · SSE v3</option>
+                  <option value="aliyun_qwen_tts_http" data-model-type="tts">
+                    阿里云千问 TTS · 非实时 HTTP
+                  </option>
+                  <option value="aliyun_qwen_audio_tts_websocket" data-model-type="tts">
+                    阿里云 Qwen-Audio TTS · 实时 WebSocket
+                  </option>
+                  <option value="openai_transcription" data-model-type="asr">OpenAI 兼容 · 音频转录</option>
+                </select></label
+              >
+            </div>
+            <label
+              >API 地址<input
+                id="provider-base-url"
+                autocomplete="off"
+                type="url"
+                required
+                value="https://api.openai.com/v1"
+              /><small id="provider-base-url-help">例如 https://api.openai.com/v1</small></label
+            >
+            <label
+              >API Key<input
+                id="provider-api-key"
+                type="password"
+                required
+                autocomplete="new-password"
+                placeholder="请输入 API Key"
+              /><small id="provider-api-key-help">保存后不会回显明文</small></label
+            >
+
+            <div id="local-discovery" hidden>
+              <button class="button secondary" id="discover-models" type="button">读取可用模型</button
+              ><span id="discovery-status" role="status"></span>
+              <div id="discovered-options"></div>
+            </div>
+            <label id="provider-output-token-field"
+              >输出长度控制<select id="provider-output-token-parameter">
+                <option value="">保持现有协议</option>
+                <option value="omit">不发送输出上限（由模型服务决定）</option>
+                <option value="max_completion_tokens">max_completion_tokens</option>
+                <option value="max_tokens">max_tokens</option></select
+              ><small
+                >不发送上限时，模型服务自身的输出限制仍然有效。仅适用于支持省略该参数的兼容接口。</small
+              ></label
+            >
           </section>
 
           <section class="config-form-section">
-            <div class="config-section-heading"><span>03</span><div><h3>模型信息</h3><p id="model-section-copy">配置名称用于区分保存的配置；模型名称会直接发送给 API 服务。</p></div></div>
-            <div class="form-row">
-              <label>配置名称<input id="model-name" required maxlength="128" placeholder="例如：主力模型"><small>用于区分多套配置，支持中文</small></label>
-              <label><span id="model-id-label">模型名称</span><input id="model-display-name" required placeholder="例如：gpt-5.1"><small id="model-id-help">填写模型服务提供的模型名称</small></label>
+            <div class="config-section-heading">
+              <span>02</span>
+              <div>
+                <h3>模型信息</h3>
+                <p id="model-section-copy">配置名称用于区分保存的配置；模型名称会直接发送给 API 服务。</p>
+              </div>
             </div>
+            <div class="form-row">
+              <label
+                >配置名称<input id="model-name" required maxlength="128" placeholder="例如：主力模型" /><small
+                  >用于区分多套配置，支持中文</small
+                ></label
+              >
+              <label
+                ><span id="model-id-label">模型名称</span
+                ><input id="model-display-name" required placeholder="例如：gpt-5.1" /><small id="model-id-help"
+                  >填写模型服务提供的模型名称</small
+                ></label
+              >
+            </div>
+            <label id="thinking-field" hidden>
+              思考模式
+              <select id="model-thinking" required>
+                <option value="none">关闭思考 · none</option>
+                <option value="low">低 · low</option>
+                <option value="medium">中 · medium</option>
+                <option value="high">高 · high</option>
+                <option value="xhigh">最高 · xhigh</option>
+              </select>
+              <small>仅影响当前模型。可用档位取决于模型服务。</small>
+            </label>
+            <div id="visual-inputs" hidden>
+              <div class="form-row">
+                <label class="confirmation"><input type="checkbox" id="model-image-input" /><span>图片理解</span></label>
+                <label class="confirmation"><input type="checkbox" id="model-video-input" /><span>视频理解</span></label>
+              </div>
+              <label>图片传输方式
+                <select id="model-image-transport">
+                  <option value="signed_url">限时签名链接</option>
+                  <option value="multipart">文件直传 · Multipart</option>
+                </select>
+                <small>文件直传需要模型服务支持 attachment:// 引用。视频仍使用限时签名链接。</small>
+              </label>
+            </div>
+            <label id="asr-duration-field" hidden
+              >最长录音时长（秒）<input
+                type="number"
+                id="asr-duration"
+                required
+                value="120"
+                min="1"
+                max="120"
+              /><small>请按语音服务支持的单次时长设置，最多 120 秒。</small></label
+            >
             <div id="tts-model-fields" class="type-specific-fields" hidden>
               <div class="form-row">
-                <label>Profile ID<input id="tts-profile-id" maxlength="128" placeholder="例如：persona-nova"><small>ExoHarness 中稳定的声音角色标识</small></label>
-                <label><span id="tts-speaker-label">音色</span><input id="tts-speaker" maxlength="256" placeholder="例如：Cherry"><small id="tts-speaker-help">服务商提供的音色标识</small></label>
+                <label
+                  >Profile ID<input
+                    id="tts-profile-id"
+                    maxlength="128"
+                    placeholder="例如：persona-nova"
+                  /><small>ExoHarness 中稳定的声音角色标识</small></label
+                >
+                <label
+                  ><span id="tts-speaker-label">音色</span
+                  ><input
+                    list="voice-options"
+                    id="tts-speaker"
+                    maxlength="256"
+                    placeholder="例如：Cherry"
+                  /><small id="tts-speaker-help">服务商提供的音色标识</small></label
+                >
               </div>
+              <datalist id="voice-options"></datalist>
+              <div id="voice-options-list"></div>
               <div id="tts-language-field" class="form-row" hidden>
-                <label>语言<select id="tts-language-type"><option value="Auto">Auto · 自动识别</option><option value="Chinese">Chinese · 中文</option><option value="English">English · 英文</option><option value="German">German · 德文</option><option value="Italian">Italian · 意大利文</option><option value="Portuguese">Portuguese · 葡萄牙文</option><option value="Spanish">Spanish · 西班牙文</option><option value="Japanese">Japanese · 日文</option><option value="Korean">Korean · 韩文</option><option value="French">French · 法文</option><option value="Russian">Russian · 俄文</option></select><small>对应请求中的 language_type；单一语种建议明确选择</small></label>
+                <label
+                  >语言<select id="tts-language-type">
+                    <option value="Auto">Auto · 自动识别</option>
+                    <option value="Chinese">Chinese · 中文</option>
+                    <option value="English">English · 英文</option>
+                    <option value="German">German · 德文</option>
+                    <option value="Italian">Italian · 意大利文</option>
+                    <option value="Portuguese">Portuguese · 葡萄牙文</option>
+                    <option value="Spanish">Spanish · 西班牙文</option>
+                    <option value="Japanese">Japanese · 日文</option>
+                    <option value="Korean">Korean · 韩文</option>
+                    <option value="French">French · 法文</option>
+                    <option value="Russian">Russian · 俄文</option></select
+                  ><small>对应请求中的 language_type；单一语种建议明确选择</small></label
+                >
               </div>
               <div id="tts-stream-fields" class="form-row" hidden>
-                <label>音频格式<select id="tts-audio-format"><option value="mp3">MP3</option><option value="wav">WAV</option><option value="pcm">PCM（保存时封装为 WAV）</option></select></label>
-                <label>采样率<input id="tts-sample-rate" type="number" min="8000" max="96000" step="1" value="22050"><small>实时 WebSocket 默认 22050 Hz</small></label>
+                <label
+                  >音频格式<select id="tts-audio-format">
+                    <option value="mp3">MP3</option>
+                    <option value="wav">WAV</option>
+                    <option value="pcm">PCM（保存时封装为 WAV）</option>
+                  </select></label
+                >
+                <label id="sample-rate-field"
+                  >采样率<input
+                    id="tts-sample-rate"
+                    type="number"
+                    min="8000"
+                    max="96000"
+                    step="1"
+                    value="22050"
+                  /><small>实时 WebSocket 默认 22050 Hz</small></label
+                >
               </div>
             </div>
           </section>
 
           <details id="llm-advanced-fields" class="config-form-section advanced-config-section">
-            <summary class="advanced-config-summary"><div class="config-section-heading"><span>04</span><div><h3>LLM 高级配置</h3><p>已提供常用默认值，点击展开后可以修改。</p></div></div></summary>
+            <summary class="advanced-config-summary">
+              <div class="config-section-heading">
+                <span>03</span>
+                <div>
+                  <h3>LLM 高级配置</h3>
+                  <p>已提供常用默认值，点击展开后可以修改。</p>
+                </div>
+              </div>
+            </summary>
             <div class="advanced-config-content">
               <div class="form-row three-column-row">
-                <label>Temperature<input id="model-temperature" type="number" min="0" max="2" step="0.01" value="0.7" required><small>默认 0.7；Anthropic 最大为 1</small></label>
-                <label>Top P<input id="model-top-p" type="number" min="0.01" max="1" step="0.01" value="0.9" required><small>默认 0.9，范围 0.01–1</small></label>
-                <label>Top K<input id="model-top-k" type="number" min="1" max="1000" step="1" value="40" required><small>默认 40；OpenAI 官方接口不发送此参数</small></label>
+                <label
+                  >Temperature<input
+                    id="model-temperature"
+                    type="number"
+                    min="0"
+                    max="2"
+                    step="0.01"
+                    value="0.7"
+                  /><small>默认 0.7；Anthropic 最大为 1</small></label
+                >
+                <label
+                  >Top P<input
+                    id="model-top-p"
+                    type="number"
+                    min="0.01"
+                    max="1"
+                    step="0.01"
+                    value="0.9"
+                  /><small>默认 0.9，范围 0.01–1</small></label
+                >
+                <label
+                  >Top K<input id="model-top-k" type="number" min="1" max="1000" step="1" value="40" /><small
+                    >默认 40；OpenAI 官方接口不发送此参数</small
+                  ></label
+                >
               </div>
               <div class="form-row three-column-row">
-                <label>上下文窗口<input id="model-context" type="number" min="1" value="128000" required></label>
-                <label>最大输出 Token<input id="model-max-tokens" type="number" min="1" value="16384" required></label>
-                <label>思考模式<select id="model-thinking"><option value="none">关闭思考</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="qwen">Qwen</option></select></label>
+                <label
+                  >上下文窗口<input id="model-context" type="number" min="1" value="128000" required
+                /></label>
+                <label
+                  >最大输出 Token<input id="model-max-tokens" type="number" min="1" value="16384" required
+                /><small>单次输出上限。输入和输出共用上下文窗口。</small></label>
               </div>
             </div>
           </details>
 
-          <label class="confirmation model-enable-control"><input id="model-enabled" type="checkbox"><span id="model-enabled-copy">启用这个 LLM；保存后自动停用其他 LLM</span></label>
-          <button class="button primary save-configuration" type="submit">保存配置</button>
+          <label class="confirmation model-enable-control"
+            ><input id="model-enabled" type="checkbox" /><span id="model-enabled-copy"
+              >启用这个 LLM；保存后自动停用其他 LLM</span
+            ></label
+          >
+          <div id="editor-message" role="alert"></div>
+          <div class="mc-submit">
+            <button class="button secondary" type="button" id="cancel-editor">取消</button
+            ><button class="button primary save-configuration" type="submit">保存配置</button>
+          </div>
         </form>
-      </article>
-
-      <aside class="panel configured-models-panel">
-        <div class="panel-header"><div><h2>模型列表</h2><p class="panel-copy">LLM、TTS 与 ASR 分组显示；已启用模型可在用户端使用，点击配置载入左侧修改。</p></div><span id="model-count" class="count-badge">0 个模型</span></div>
-        <button id="new-model" class="button secondary new-model-button" type="button">＋ 添加新模型</button>
-        <div id="model-list" class="model-list"></div>
-      </aside>
-    </section>
-  </main>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-</body>
+      </dialog>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
 </html>

@@ -28,3 +28,14 @@ fn successful_delivery_cancel_and_unrelated_new_turn_stop_continuation_lookup() 
     turns.extend((0..8).map(|_|json!({"run_status":"succeeded","prompt":"继续生成","response":{"tool_calls":[],"artifacts":[]}})));
     assert_eq!(continuation_run(&json!({"turns":turns}), "继续生成"), None);
 }
+
+#[test]
+fn continuation_ranking_uses_original_task_without_untrusted_tool_payloads() {
+    let evidence =
+        json!({"original_prompt":"制作一份演示文稿","steps":[{"result":"unrelated-service"}]});
+    assert_eq!(
+        discovery_query("继续", Some(&evidence)),
+        "继续 制作一份演示文稿"
+    );
+    assert_eq!(discovery_query("new task", None), "new task");
+}

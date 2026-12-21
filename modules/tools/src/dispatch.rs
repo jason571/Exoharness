@@ -3,8 +3,9 @@
 // Commercial licensing: contact flyangqn@gmail.com.
 
 use crate::{Catalog, DispatchResult, Result, SANDBOX_ID, ToolError, ToolRuntime, validate};
+use exoharness_contracts::execution::{READABLE_RESULT, RESULT_READER, RESULT_REFERENCES};
 use exoharness_contracts::model::ToolCall;
-use exoharness_mcp::{Connection, ConnectionOptions, McpError, Progress};
+use exoharness_mcp::{McpError, Progress};
 use exoharness_model_runtime::CancellationToken;
 use exoharness_storage_postgres::RegistryAccess;
 use serde_json::json;
@@ -30,16 +31,29 @@ impl ToolRuntime {
         if cancel.is_cancelled() {
             return Err(ToolError::Input("运行已取消；未执行".into()));
         }
+        if binding.capability == crate::CATALOG_ID || binding.capability == SANDBOX_ID {
+            self.recheck_policy(catalog,owner).await?;
+        }
         let mut executed = false;
         let mut delivered = None;
         let mut value = match call.name.as_str() {
             "search_capabilities" => catalog.discover(&call.arguments)?,
+            RESULT_READER => {
+                self.read_execution_result(catalog, owner, session, &call.arguments)
+                    .await?
+            }
             "activate_tools" => {
                 let names: Vec<String> = serde_json::from_value(call.arguments["names"].clone())
                     .map_err(|_| ToolError::Input("names 必须为数组".into()))?;
+                // A second selection of an already loaded subset after read_skill
+                // must not silently unload the rest of the Skill's entry tools.
+                let redundant = !catalog.read.is_empty() && !names.is_empty()
+                    && names.iter().all(|n|catalog.active.contains(n));
+                let retain = std::mem::take(&mut catalog.retain_batch);
+                let default_mode = if retain || redundant { "add" } else { "replace" };
                 catalog.activate_with_mode(
                     &names,
-                    call.arguments["mode"].as_str().unwrap_or("replace"),
+                    call.arguments["mode"].as_str().unwrap_or(default_mode),
                 )?
             }
             "read_skill" => {
@@ -54,7 +68,7 @@ impl ToolRuntime {
                     .unwrap_or_default();
                 // Validate before reading or caching instructions. A rejected
                 // selection must not make the first root read disappear.
-                catalog.selection(&load, "add")?;
+                let requested = catalog.selection(&load, "add")?;
                 let id = call.arguments["id"]
                     .as_str()
                     .ok_or(ToolError::Authorization)?;
@@ -88,7 +102,8 @@ impl ToolRuntime {
                         format!("{path}?query={:x}", Sha256::digest(q.as_bytes()))
                     },
                 );
-                let mut value = if catalog.read.contains(&(id.into(), read_key.clone())) {
+                let cached=catalog.read.contains(&(id.into(), read_key.clone()));
+                let mut value = if cached {
                     json!({"id":id,"revision":record.revision,"path":path,"already_loaded":true,"message":"Exact content remains in the preceding tool result; do not read it again.","execution_guidance":catalog.execution_guidance()})
                 } else {
                     let skills = self.skills.clone();
@@ -111,9 +126,21 @@ impl ToolRuntime {
                     let text = std::str::from_utf8(bytes).map_err(|_| {
                         ToolError::CorrectableInput("This package file is not a UTF-8 instruction resource. Read SKILL.md for the supported file workflow; do not repeat a binary read. No execution was submitted.".into())
                     })?;
-                    let resources = query
-                        .map(|q| crate::skill_resources::select(&package.files, q))
-                        .transpose()?;
+                    let resources = match query {
+                        Some(q) if id.rsplit(':').next().is_some_and(|s|s.starts_with("experience-"))
+                            && package.files.contains_key("evolution/provenance.json") => {
+                            let selected=crate::skill_resources::experience(self,id,record.revision,&package.files,q,catalog).await?;
+                            self.current(catalog,owner,id).await?;
+                            for r in selected["resources"].as_array().into_iter().flatten(){
+                                if let Some(sha)=r["sha256"].as_str(){
+                                    catalog.read.insert((id.into(),format!("experience-resource:{sha}")));
+                                }
+                            }
+                            Some(selected)
+                        }
+                        Some(q)=>Some(crate::skill_resources::select(&package.files,q)?),
+                        None=>None,
+                    };
                     let context = if path == "SKILL.md" {
                         crate::skill_context::compile(
                             catalog,
@@ -134,7 +161,7 @@ impl ToolRuntime {
                                 .map_err(|_| ToolError::Storage)?;
                         combined.extend(names);
                     }
-                    let selected = catalog.selection(&combined, "add")?;
+                    let selected = if combined==load {requested} else {catalog.selection(&combined,"add")?};
                     let mut value = json!({"id":id,"revision":record.revision,"path":path,"content":text,"files":package.files.keys().collect::<Vec<_>>(),"execution_guidance":catalog.execution_guidance()});
                     if let Some(resources) = resources {
                         // Keep the canonical root untouched; this separate resource read
@@ -152,14 +179,18 @@ impl ToolRuntime {
                         );
                         value.as_object_mut().unwrap().remove("files");
                     }
-                    catalog.active = selected;
+                    if !combined.is_empty() {
+                        // Explicit selections require execution. A Skill's
+                        // automatic entry hint alone must not force an action.
+                        value["tool_selection"]=catalog.commit_selection(selected,"add",!load.is_empty());
+                    }
                     catalog.read.insert((id.into(), read_key));
                     if let Some(context) = context {
                         value["_host_skill_context"] = context;
                     }
                     value
                 };
-                if !load.is_empty() {
+                if cached && !load.is_empty() {
                     value["tool_selection"] = catalog.activate_with_mode(&load, "add")?;
                 }
                 value
@@ -228,13 +259,7 @@ impl ToolRuntime {
                 .await
                 .map_err(|_| ToolError::Storage)?
                 .map_err(|_| ToolError::Storage)?;
-                let connection = Connection::connect(
-                    &record,
-                    &permissions,
-                    &self.mcp.secrets,
-                    ConnectionOptions::default(),
-                )
-                .await
+                let connection = self.mcp.connect(&record,&permissions).await
                 .map_err(|error| match error {
                     McpError::Connection => {
                         ToolError::UnavailableBeforeExecution("MCP连接暂时不可用；尚未调用工具")
@@ -251,19 +276,31 @@ impl ToolRuntime {
                     let live = tools
                         .iter()
                         .find(|v| v["name"] == binding.raw_name)
-                        .ok_or(ToolError::Authorization)?;
+                        .ok_or(ToolError::UnavailableBeforeExecution(
+                            "实时 MCP 目录中已无此工具，未提交调用。请重新验证该服务的工具登记",
+                        ))?;
                     if live["inputSchema"] != binding.tool.input_schema {
                         return Err(ToolError::UnavailableBeforeExecution(
                             "MCP Schema已变化；当前固定工具版本不可执行，未提交业务调用。保留原始数据并使用当前已授权的其他接口；管理员可重新验证服务供后续新运行使用",
                         ));
                     }
-                    validate(&live["inputSchema"], &call.arguments)?;
+                    let wire_arguments = self.mcp_arguments(owner,session,&live["inputSchema"], &call.arguments).await?;
+                    // Only new Runs that froze the reader contract may emit
+                    // references. An old checkpoint keeps its complete data.
+                    let readable = if live["annotations"]["readOnlyHint"] == true {
+                        let store = self.execution.clone();
+                        let ids = (owner.to_owned(), session.to_owned(), run.to_owned());
+                        let capabilities = tokio::task::spawn_blocking(move || store.run(&ids.0, &ids.1, &ids.2))
+                            .await.map_err(|_| ToolError::Storage)?.map_err(|_| ToolError::Storage)?
+                            .snapshot.capabilities;
+                        crate::evidence::reader_available(&capabilities)
+                    } else { false };
                     // Permissions can change while initialize/tools/list awaits.
                     self.current(catalog, owner, &binding.capability).await?;
                     let result = connection
                         .call(
                             &binding.raw_name,
-                            call.arguments.clone(),
+                            wire_arguments,
                             |update| {
                                 progress.send_replace(Some(update));
                             },
@@ -294,8 +331,14 @@ impl ToolRuntime {
                     // These top-level receipts can only be authored by the
                     // host. Preserve all actual MCP business fields.
                     if let Some(object) = value.as_object_mut() {
+                        object.remove("_host_delivery_warning");
                         object.remove("_host_delivered_artifacts");
                         object.remove("_host_saved_artifacts");
+                        object.remove(READABLE_RESULT);
+                        object.remove(RESULT_REFERENCES);
+                        if readable && object.get("isError") != Some(&serde_json::Value::Bool(true)) {
+                            object.insert(READABLE_RESULT.into(), json!({"reader":RESULT_READER,"run_id":run,"invocation_id":invocation}));
+                        }
                     }
                     delivered = Some(
                         self.deliver_mcp_outputs(
@@ -320,6 +363,9 @@ impl ToolRuntime {
         if let Some(outputs) = &delivered {
             // Preserve the exact MCP fields; host delivery receipts are
             // separate metadata, not changes to the service result.
+            if outputs.cards.iter().any(|file|file["delivery_status"]=="unavailable") {
+                value["_host_delivery_warning"]=json!("Some declared outputs could not be saved. Do not link unavailable files or repeat generation. Report only confirmed deliverables and identify missing files.");
+            }
             if !outputs.cards.is_empty() {
                 value["_host_delivered_artifacts"] = json!(outputs.cards);
             }

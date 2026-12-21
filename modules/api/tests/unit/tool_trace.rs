@@ -63,9 +63,10 @@ async fn failed_run_trace_is_visible_with_exact_arguments_result_usage_and_reque
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(sessions[0]["id"], session);
-    // The inline-to-workspace transition no longer submits an unchanged rerun.
-    assert_eq!(sessions[0]["model_call_count"], 3);
-    assert_eq!(f.upstream.requests.lock().unwrap().len(), 3);
+    // One billed repair proposal after the skipped retry. Neither retry reaches OCI.
+    assert_eq!(sessions[0]["model_call_count"], 4);
+    assert_eq!(f.upstream.requests.lock().unwrap().len(), 4);
+    assert!(f.upstream.requests.lock().unwrap()[3]["messages"].to_string().contains("Unchanged failed command skipped"));
     let (_, runs) = get(
         &router,
         &format!("/v1/trace/runs?session_id={session}"),

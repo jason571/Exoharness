@@ -2,7 +2,405 @@
 (() => {
   // src/i18n-catalog.ts
   var entries = `
+\u8BF4\u8BF4\u4F60\u7684\u60F3\u6CD5\uFF0C\u6216\u4E0A\u4F20\u6587\u4EF6\u4E00\u8D77\u5206\u6790\u3002|Share your idea or upload a file to explore together.
+\u5236\u4F5C PPT|Make slides
+\u8BBE\u8BA1\u6D77\u62A5|Design a poster
+\u521B\u4F5C\u97F3\u4E50|Write music
+\u5206\u6790\u6570\u636E|Analyze data
+\u56FE\u7247\u7406\u89E3|Image input
+\u89C6\u9891\u7406\u89E3|Video input
+\u56FE\u7247\u4F20\u8F93\u65B9\u5F0F|Image transport
+\u9650\u65F6\u7B7E\u540D\u94FE\u63A5|Expiring signed URL
+\u6587\u4EF6\u76F4\u4F20 \xB7 Multipart|Direct upload \xB7 Multipart
+\u6587\u4EF6\u76F4\u4F20\u9700\u8981\u6A21\u578B\u670D\u52A1\u652F\u6301 attachment:// \u5F15\u7528\u3002\u89C6\u9891\u4ECD\u4F7F\u7528\u9650\u65F6\u7B7E\u540D\u94FE\u63A5\u3002|Direct upload requires support for attachment:// references. Videos still use expiring signed URLs.
+\u8BF7\u9009\u62E9 MP4 \u6216 WebM \u89C6\u9891\u3002|Choose an MP4 or WebM video.
+\u89C6\u9891\u4E0D\u80FD\u4E3A\u7A7A\uFF0C\u5355\u4E2A\u89C6\u9891\u6700\u5927 32 MiB\u3002|Choose a non-empty video up to 32 MiB.
+\u9644\u4EF6\u603B\u5927\u5C0F\u4E0D\u80FD\u8D85\u8FC7 64 MiB\u3002|Combined attachments must not exceed 64 MiB.
+\u64CD\u4F5C|Actions
+\u8BF7\u6309\u8BED\u97F3\u670D\u52A1\u652F\u6301\u7684\u5355\u6B21\u65F6\u957F\u8BBE\u7F6E\uFF0C\u6700\u591A 120 \u79D2\u3002|Set the duration supported by the speech service, up to 120 seconds.
+\u7528\u6237\u6570\u636E\u8BFB\u53D6\u5931\u8D25|Unable to load users
+\u6DFB\u52A0\u3001\u9A8C\u8BC1\u6216\u542F\u505C\u80FD\u529B\u540E\uFF0C\u8BB0\u5F55\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002|Adding, validating, enabling or disabling a capability creates an entry here.
+\u53EF\u4EE5\u8C03\u6574\u641C\u7D22\u5185\u5BB9\u6216\u8BB0\u5F55\u7C7B\u578B\u3002|Try a different search or record type.
+\u6682\u65E0\u64CD\u4F5C\u8BB0\u5F55|No activity yet
+\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u8BB0\u5F55|No matching records
+\u6CA1\u6709\u7B26\u5408\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u7684\u6CE8\u518C\u7528\u6237\u3002|No registered users match this filter.
+\u6682\u65E0\u7528\u6237|No users yet
+\u5C1A\u65E0\u80FD\u529B\uFF0C\u8BF7\u524D\u5F80\u6280\u80FD\u5BFC\u5165\u6DFB\u52A0|Add your first capability from Import capabilities.
+\u6B64\u7C7B\u578B\u6682\u65F6\u6CA1\u6709\u80FD\u529B|No capabilities of this type yet
+\u6CA1\u6709\u5339\u914D\u7684\u6CE8\u518C\u7528\u6237\u3002|No matching users.
+\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u4F1A\u8BDD\u8BB0\u5F55|No matching conversations
+\u5DE5\u4F5C\u7A7A\u95F4|Workspace
+\u5E94\u7528\u4E0E\u6570\u636E|Apps & data
+\u76D1\u63A7\u4E0E\u7BA1\u7406|Operations
+\u641C\u7D22\u9875\u9762|Find a page
+\u6CA1\u6709\u5339\u914D\u7684\u9875\u9762|No matching pages
+\u65E0\u6CD5\u8BFB\u53D6\u767B\u5F55\u4F1A\u8BDD\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u91CD\u8BD5\u3002|Unable to load the session. Refresh to try again.
+\u80FD\u529B\u68C0\u67E5\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002|Capability checks are unavailable. Refresh to retry.
+\u6B63\u5728\u68C0\u67E5\u80FD\u529B\u2026|Checking capabilities\u2026
+\u7BA1\u7406\u6A21\u578B\u3001\u914D\u7F6E\u52A9\u7406\uFF0C\u8FFD\u8E2A\u6BCF\u4E00\u6B21\u6267\u884C\u3002|Configure models and assistants and trace each run.
+\u8F93\u5165\u7BA1\u7406\u7AEF\u5BC6\u7801\u4EE5\u7EE7\u7EED\u3002|Enter your console password to continue.
+\u63A5\u53E3\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u4F7F\u7528\u65B0\u63A5\u53E3\u540D\u79F0\u6216\u91CD\u65B0\u586B\u5199\u5BC6\u94A5|The endpoint changed. Choose a new connection name or enter a new key.
+\u8BF7\u586B\u5199\u63A5\u53E3\u540D\u79F0\u3001\u914D\u7F6E\u540D\u79F0\u548C\u6A21\u578B ID|Enter a connection name, configuration name and model ID.
+\u6DFB\u52A0\u6A21\u578B|Add model
+\u5168\u90E8\u914D\u7F6E|All
+\u641C\u7D22\u6A21\u578B|Search models
+\u641C\u7D22\u6A21\u578B\u6216\u63A5\u53E3|Search models or connections
+\u6BCF\u7C7B\u53EF\u4FDD\u5B58\u591A\u4E2A\u914D\u7F6E\uFF0C\u5207\u6362\u53EA\u5F71\u54CD\u540C\u7C7B\u6A21\u578B\u3002|Switching changes only the selected model type.
+\u5927\u8BED\u8A00\u6A21\u578B|Language model
+\u8BED\u97F3\u5408\u6210|Text to speech
+\u8BED\u97F3\u8BC6\u522B|Speech recognition
+\u4F7F\u7528\u4E2D|Active
+\u5907\u7528|Standby
+\u5207\u6362|Switch
+\u6D4B\u8BD5|Test
+\u6CA1\u6709\u5339\u914D\u7684\u6A21\u578B|No matching models
+\u6682\u65E0\u914D\u7F6E|No configurations
+\u5C1A\u672A\u542F\u7528|Inactive
+\u6DFB\u52A0\u6216\u5207\u6362\u6A21\u578B|Add or switch models
+\u7F16\u8F91\u6A21\u578B\u914D\u7F6E|Edit model
+\u586B\u5199\u670D\u52A1\u5668\u672C\u673A\u5730\u5740\uFF0C\u5305\u542B\u7AEF\u53E3\u548C /v1|Use a loopback URL with a port and /v1.
+\u586B\u5199\u670D\u52A1\u7684 API \u6839\u5730\u5740|Enter the API base URL.
+\u4F7F\u7528\u670D\u52A1\u5668\u4E0A\u5DF2\u542F\u52A8\u7684 OpenAI \u517C\u5BB9\u670D\u52A1|Connect to an OpenAI-compatible service running on this host.
+\u8FDE\u63A5\u6A21\u578B\u670D\u52A1|Connect to a model service.
+\u540C\u7C7B\u6A21\u578B\u53EF\u4FDD\u5B58\u591A\u5957\u914D\u7F6E|You can save multiple models of each type.
+\u6A21\u578B ID|Model ID
+\u586B\u5199\u670D\u52A1\u5B9E\u9645\u4F7F\u7528\u7684\u6A21\u578B\u6807\u8BC6|Use the ID accepted by the service.
+\u4FDD\u5B58\u540E\u8BBE\u4E3A\u5F53\u524D\u4F7F\u7528\u7684\u6A21\u578B|Activate this model on save
+\u97F3\u8272 ID|Voice ID
+\u586B\u5199\u8BED\u97F3\u670D\u52A1\u63D0\u4F9B\u7684\u97F3\u8272 ID|Enter a voice ID supported by the service.
+\u5BC6\u94A5\u5DF2\u4FDD\u5B58\uFF0C\u4E0D\u4F1A\u56DE\u663E|Key saved and hidden.
+\u8BA4\u8BC1\u7531\u6A21\u578B\u670D\u52A1\u51B3\u5B9A|Authentication depends on the service.
+\u7559\u7A7A\u4FDD\u7559\u5DF2\u4FDD\u5B58\u7684\u5BC6\u94A5|Leave blank to keep the key
+\u8BFB\u53D6\u53EF\u7528\u6A21\u578B|Discover models
+\u9009\u62E9\u4E0B\u65B9\u6A21\u578B\u586B\u5165\u914D\u7F6E|Select a model below.
+\u672A\u627E\u5230\u540C\u7C7B\u6A21\u578B\uFF0C\u53EF\u624B\u52A8\u586B\u5199|No matching models. Enter the ID manually.
+\u6700\u957F\u5F55\u97F3\u65F6\u957F\uFF08\u79D2\uFF09|Recording limit (seconds)
+OpenAI \u517C\u5BB9 \xB7 \u8BED\u97F3\u5408\u6210|OpenAI-compatible speech
+\u914D\u7F6E\u5DF2\u5220\u9664|Configuration deleted
+\u5DF2\u4FDD\u5B58\u5E76\u5207\u6362|Saved and activated
+\u5DF2\u5207\u6362\u5F53\u524D\u6A21\u578B|Active model changed
+\u6D4B\u8BD5\u4E2D\u2026|Testing\u2026
+\u6B63\u5728\u8BFB\u53D6\u6A21\u578B\u914D\u7F6E\u2026|Loading models\u2026
+\u67E5\u770B\u524D\u6587|Show previous turns
+\u8BF7\u9009\u62E9\u8BAD\u7EC3\u9898|Select a training task
+\u5BF9\u8BDD\u6837\u672C|Conversation samples
+\u540C\u7C7B\u5BA1\u6838\u6837\u672C\u9608\u503C|Matching reviewed samples
+\u53EA\u6267\u884C\u6240\u9009\u4EFB\u52A1\u3002\u5F00\u542F\u81EA\u52A8\u5206\u6790\u65F6\uFF0C\u9996\u6B21\u5B66\u4E60\u9700\u6709\u540C\u4E00\u8BAD\u7EC3\u9898\u7684\u540C\u7C7B\u5BA1\u6838\u6837\u672C\uFF0C\u6700\u591A 8 \u6761\u3002|Run the selected job only. With analysis on, the first run requires matching reviews for one training task, up to eight.
+\u6309\u5DF2\u4FDD\u5B58\u7684\u52A9\u7406\u548C\u7528\u6237\u8303\u56F4\u8BFB\u53D6\u6700\u65B0\u8BC4\u4EF7\u3002\u70B9\u8D5E\u53CD\u6620\u504F\u597D\uFF0C\u70B9\u8E29\u63D0\u793A\u95EE\u9898\uFF0C\u5747\u9700\u7ED3\u5408\u6267\u884C\u7ED3\u679C\u590D\u6838\u3002|Latest votes for the saved assistant and users. Review preferences and complaints against actual outcomes.
+\u7B5B\u9009\u6837\u672C|Filter samples
+\u5F85\u590D\u6838|Pending review
+\u6267\u884C\u6210\u529F|Succeeded
+\u70B9\u8E29|Dislike
+\u5DF2\u9009\u6837\u672C|Selected
+\u5DF2\u5BA1\u6838|Approved
+\u5DF2\u5FFD\u7565|Ignored
+\u4F1A\u8BDD ID \u6216\u8FD0\u884C ID|Session ID or run ID
+\u67E5\u8BE2|Search
+\u4E0A\u4E0B\u6587\u590D\u6838|Review context
+\u8FD4\u56DE\u5217\u8868|Back to list
+\u672A\u7ED1\u5B9A\u5B66\u4E60\u4EFB\u52A1|No learning job
+\u6B63\u5728\u52A0\u8F7D\u6837\u672C\u2026|Loading samples\u2026
+\u67E5\u770B\u4E0A\u4E0B\u6587|Review context
+\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u6837\u672C\u3002|No matching samples.
+\u65E0\u6CD5\u8BFB\u53D6\u6837\u672C|Unable to load samples
+\u8BC4\u4EF7\u6216\u4E0A\u4E0B\u6587\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u5E76\u590D\u6838\u3002|Feedback or context changed. Select and review again.
+\u5F53\u524D\u8F6E \xB7 \u7528\u6237|Current turn \xB7 User
+\u524D\u6587 \xB7 \u7528\u6237|Earlier turn \xB7 User
+\u5DE5\u5177\u56DE\u6267|Tool outcomes
+\u76F8\u540C\u63D0\u95EE\u7684\u6210\u529F\u5BF9\u7167|Successful run with the same prompt
+\u5BA1\u6838\u8BB0\u5F55\u5DF2\u4FDD\u5B58|Review saved
+\u4EC5\u4F9B\u6392\u67E5\uFF0C\u4E0D\u8FDB\u5165\u5B66\u4E60\u3002|For diagnosis only. Excluded from learning.
+\u5173\u8054\u8BAD\u7EC3\u9898|Linked training task
+\u5BA1\u6838\u6458\u8981|Review summary
+\u7ED3\u5408\u524D\u6587\u6982\u62EC\u7528\u6237\u9700\u6C42\u3001\u7ED3\u679C\u548C\u6539\u8FDB\u5EFA\u8BAE\u3002\u5B66\u4E60\u6A21\u578B\u4EC5\u63A5\u6536\u8BAD\u7EC3\u9898 ID\u3001\u8BC4\u4EF7\u548C\u6267\u884C\u5206\u7C7B\u53CA\u6B64\u6458\u8981\u3002\u4E0D\u8981\u586B\u5199\u8EAB\u4EFD\u3001\u94FE\u63A5\u6216\u539F\u6587\u3002|Summarize the request, outcome and suggested improvement in context. Only the training ID, vote and outcome categories and your summary go to the learner. Omit identities, URLs and quotes.
+\u786E\u8BA4\u52A0\u5165\u5B66\u4E60|Approve for learning
+\u5B66\u4E60\u4EFB\u52A1\u5DF2\u542F\u52A8\uFF0C\u6750\u6599\u5DF2\u9501\u5B9A\u3002|Learning has started. Materials are locked.
+\u8BF7\u5728\u5B66\u4E60\u914D\u7F6E\u4E2D\u9009\u62E9\u53EF\u63A5\u6536\u8BE5\u6837\u672C\u7684\u5BA1\u6838\u4EFB\u52A1\u3002|Choose an eligible reviewed job in Learning settings.
+\u9009\u4E3A\u6837\u672C|Select sample
+\u64A4\u9500\u9009\u62E9|Undo decision
+\u5FFD\u7565|Ignore
+\u5F85\u6062\u590D|Recoverable
+\u7528\u6237\u6B63\u9762\u53CD\u9988|Positive feedback
+\u6267\u884C\u7B56\u7565\u95EE\u9898|Execution strategy
+\u6A21\u578B\u8C03\u7528\u5931\u8D25|Model call failed
+\u6846\u67B6\u6216\u6587\u4EF6\u4EA4\u4ED8\u5F02\u5E38|Framework or file delivery failure
+\u6267\u884C\u9884\u7B97\u8017\u5C3D|Execution budget exhausted
+\u5DF2\u6709\u8F93\u51FA|Output present
+\u7ED3\u679C\u9519\u8BEF|Incorrect result
+\u504F\u79BB\u9700\u6C42|Off topic
+\u5185\u5BB9\u4E0D\u5B8C\u6574|Incomplete
+\u8868\u8FBE\u4E0D\u5408\u9002|Poor style
+\u81EA\u6211\u8FDB\u5316|Self-evolution
+\u53D1\u5E03\u76EE\u6807|Publication target
+\u81EA\u6211\u8FDB\u5316 \xB7 ExoHarness|Self-evolution \xB7 ExoHarness
+\u914D\u7F6E\u5B66\u4E60|Configure learning
+\u6982\u89C8|Overview
+\u5B66\u4E60\u914D\u7F6E|Learning settings
+\u95EE\u9898\u5206\u6790|Issue analysis
+\u5B66\u4E60\u4EFB\u52A1|Learning jobs
+\u7ECF\u9A8C\u5E93|Experience library
+\u6B63\u5728\u52A0\u8F7D\u8FDB\u5316\u914D\u7F6E\u2026|Loading evolution settings\u2026
+\u81EA\u52A8\u5316\u72B6\u6001|Automation
+\u6700\u8FD1\u4EFB\u52A1|Recent jobs
+\u72EC\u7ACB\u6D4B\u8BD5\u7ED3\u679C|Holdout results
+\u57FA\u7EBF\u4E0E\u5019\u9009\u7ECF\u9A8C|Baseline and candidate
+\u5B66\u4E60\u8303\u56F4|Learning scope
+\u9009\u62E9\u52A9\u7406|Choose an assistant
+\u5B66\u4E60\u6A21\u578B|Learning model
+\u5206\u6790\u7528\u6237|Users to analyze
+\u641C\u7D22\u7528\u6237\u540D\u6216\u90AE\u7BB1|Search by username or email
+\u53EA\u5206\u6790\u6240\u9009\u7528\u6237\u5728\u8BE5\u52A9\u7406\u4E0B\u7684\u6267\u884C\u8BB0\u5F55\u3002\u4FEE\u6539\u8303\u56F4\u6216\u9AD8\u6D88\u8017\u9608\u503C\u540E\u91CD\u65B0\u7EDF\u8BA1\u3002|Only selected users\u2019 runs with this assistant are analyzed. Changes to scope or the cost threshold reset the summary.
+\u6267\u884C\u8BA1\u5212|Schedule
+\u6BCF\u65E5\u6267\u884C\u65F6\u95F4|Daily start time
+\u540C\u7C7B\u95EE\u9898\u89E6\u53D1\u6B21\u6570|Matching occurrences
+\u6700\u5927\u5B66\u4E60\u8F6E\u6570|Maximum rounds
+\u6BCF\u65E5 Token \u9884\u7B97|Daily Token budget
+\u5355\u6B21\u9AD8\u6D88\u8017\u9608\u503C\uFF08Token\uFF09|High-cost threshold per run (Tokens)
+\u670D\u52A1\u5668\u65F6\u95F4|Server time
+\u5B66\u4E60\u4E0E\u53D1\u5E03|Learning and publication
+\u81EA\u52A8\u5206\u6790|Automatic analysis
+\u6309\u65E5\u6C47\u603B\u5F02\u5E38\uFF0C\u6BCF\u6B21\u6700\u591A 100 \u6761\uFF0C\u4E0D\u8C03\u7528\u6A21\u578B\u3002|Summarize up to 100 runs daily without model calls.
+\u5DF2\u5BA1\u6838\u4EFB\u52A1|Approved job
+\u81EA\u52A8\u5B66\u4E60|Automatic learning
+\u7B49\u5F85\u5BA1\u6838\u4EFB\u52A1|Waiting for an approved job
+\u672A\u7ED1\u5B9A|Unbound
+\u5BA1\u6838\u4EFB\u52A1\u4E0D\u53EF\u7528|Approved job unavailable
+\u5F53\u524D\u52A9\u7406\u6CA1\u6709\u53EF\u7ED1\u5B9A\u7684\u5BA1\u6838\u4EFB\u52A1\u3002|No approved jobs match this assistant.
+\u5DF2\u7ED1\u5B9A\u7684\u5BA1\u6838\u4EFB\u52A1\u4E0D\u53EF\u7528\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u6216\u89E3\u9664\u7ED1\u5B9A\u3002|The bound job is unavailable. Choose another job or unbind it.
+\u53EF\u4EE5\u5148\u5F00\u542F\u81EA\u52A8\u5B66\u4E60\u3002\u7ED1\u5B9A\u5DF2\u5BA1\u6838\u4EFB\u52A1\u540E\u624D\u4F1A\u8BAD\u7EC3\u3002|You can enable automatic learning now. Training requires a bound approved job.
+\u7B49\u5F85\u5BA1\u6838\u4EFB\u52A1\u3002\u8BF7\u9009\u62E9\u52A9\u7406\u5E76\u7ED1\u5B9A\u5DF2\u5BA1\u6838\u4EFB\u52A1\uFF0C\u4FDD\u5B58\u540E\u6309\u8BA1\u5212\u5B66\u4E60\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u9884\u7559 Token\u3002|Waiting for an approved job. Select an assistant and bind an approved job, then save to schedule learning. No tokens are reserved while waiting.
+\u8BF7\u5148\u7ED1\u5B9A\u5DF2\u5BA1\u6838\u7684\u5B66\u4E60\u4EFB\u52A1|Bind an approved learning job first
+\u53EA\u6267\u884C\u6240\u9009\u4EFB\u52A1\u3002\u5F00\u542F\u81EA\u52A8\u5206\u6790\u65F6\uFF0C\u9996\u6B21\u5B66\u4E60\u9700\u8FBE\u5230\u540C\u7C7B\u95EE\u9898\u9608\u503C\u3002|Only the selected job runs. With automatic analysis, the first run requires the issue threshold to be met.
+\u8BAD\u7EC3\u3001\u9A8C\u8BC1\u4E0E\u7559\u51FA\u6D4B\u8BD5|Training, validation and holdout tests
+\u59CB\u7EC8\u5F00\u542F|Always on
+\u81EA\u52A8\u53D1\u5E03|Automatic publication
+\u987B\u540C\u65F6\u6EE1\u8DB3\u5BA1\u6838\u7B56\u7565\u548C\u72EC\u7ACB\u6D4B\u8BD5\u8981\u6C42\u3002|Requires policy approval and passing independent tests.
+\u5141\u8BB8\u9000\u5316\u56DE\u9000|Allow rollback on regression
+\u76D1\u63A7\u53D1\u73B0\u9000\u5316\u65F6\u6309\u4EFB\u52A1\u7B56\u7565\u6062\u590D\u524D\u7248\u6216\u505C\u7528\u3002\u4EC5\u5BF9\u5DF2\u6388\u6743\u7684\u64CD\u4F5C\u751F\u6548\u3002|Monitoring can restore the previous revision or disable the experience if authorized by the job policy.
+\u6570\u636E\u4E0E\u9884\u7B97|Data and budget
+\u4ECA\u65E5\u9884\u7559 / \u9884\u7B97|Reserved today / budget
+\u4F7F\u7528\u52A9\u7406\u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u3002\u5206\u6790\u7ED3\u679C\u7528\u4E8E\u5B9A\u4F4D\u95EE\u9898\uFF0C\u539F\u59CB\u5BF9\u8BDD\u4E0D\u4F1A\u81EA\u52A8\u52A0\u5165\u8BAD\u7EC3\u96C6\u3002|Uses the assistant\u2019s configured model. Analysis helps diagnose issues. Raw conversations are never added to training automatically.
+\u4EFB\u52A1\u542F\u52A8\u524D\u6309\u5BA1\u6838\u7B56\u7565\u4E0A\u9650\u9884\u7559\u989D\u5EA6\uFF0C\u5DF2\u9A8C\u8BC1\u6216\u88AB\u62D2\u7EDD\u7684\u4EFB\u52A1\u4E0D\u4F1A\u91CD\u590D\u8BAD\u7EC3\u3002|Each job reserves its approved maximum before starting. Validated or rejected jobs do not train again.
+\u64A4\u9500\u4FEE\u6539|Discard changes
+\u95EE\u9898\u5206\u7EC4|Issue groups
+\u7ACB\u5373\u5206\u6790|Analyze now
+\u6309\u95EE\u9898\u7C7B\u578B\u548C\u5DE5\u5177\u8C03\u7528\u987A\u5E8F\u5206\u7EC4\u3002\u6BCF\u6B21\u4ECE\u4E0A\u6B21\u4F4D\u7F6E\u7EE7\u7EED\uFF0C\u8FFD\u8E2A\u94FE\u63A5\u6307\u5411\u8BE5\u7EC4\u6700\u65B0\u8BB0\u5F55\u3002|Grouped by issue and tool sequence. Analysis resumes from the last cursor. Links open the latest trace in each group.
+\u67E5\u770B\u5DF2\u767B\u8BB0\u7684\u7ECF\u9A8C\u6280\u80FD\u3001\u7248\u672C\u8BB0\u5F55\u53CA\u542F\u7528\u72B6\u6001\u3002\u901A\u8FC7\u9A8C\u8BC1\u7684\u5019\u9009\u7ECF\u9A8C\u5728\u5B66\u4E60\u4EFB\u52A1\u4E2D\u53D1\u5E03\u3002|View experience skills, revision history and availability. Publish validated candidates from Learning jobs.
+\u5DF2\u5206\u6790\u4EFB\u52A1|Runs analyzed
+\u5DF2\u53D1\u5E03\u4EFB\u52A1|Jobs published
+\u5DF2\u7ED3\u7B97 Token|Settled Tokens
+\u5DF2\u5F00\u542F|On
+\u672A\u5F00\u542F|Off
+\u4E0A\u6B21\u5B9A\u65F6\u6267\u884C|Last scheduled run
+\u4EC5\u6267\u884C\u670D\u52A1\u5668\u5DF2\u5BA1\u6838\u7684\u4EFB\u52A1\u3002\u8FD0\u884C\u4E2D\u548C\u5F85\u6838\u5BF9\u4EFB\u52A1\u7684\u989D\u5EA6\u542B\u9884\u7559\u503C\u3002|Only approved server jobs can run. Running and unresolved amounts include reservations.
+\u90E8\u5206\u5BA1\u6838\u4EFB\u52A1\u914D\u7F6E\u65E0\u6548\uFF0C\u5DF2\u9694\u79BB\u3002|Some approved jobs have invalid settings and were isolated.
+\u6682\u65E0\u7559\u51FA\u6D4B\u8BD5\u7ED3\u679C\u3002\u901A\u8FC7\u9A8C\u8BC1\u540E\u5C06\u5728\u8FD9\u91CC\u663E\u793A\u4EA4\u4ED8\u7387\u4E0E Token \u6D88\u8017\u3002|Holdout results will show delivery rates and Token usage after validation.
+\u5C1A\u672A\u767B\u8BB0\u5B66\u4E60\u4EFB\u52A1\u3002|No learning jobs registered.
+\u6682\u65E0\u4EFB\u52A1\u3002\u8BF7\u5148\u5728\u670D\u52A1\u7AEF\u767B\u8BB0\u5305\u542B\u8BAD\u7EC3\u3001\u9A8C\u8BC1\u548C\u7559\u51FA\u9898\u7684\u5BA1\u6838\u4EFB\u52A1\u3002|No jobs yet. Register an approved job with training, validation and holdout cases on the server.
+\u4E0A\u6B21\u5206\u6790|Last analysis
+\u672C\u6279\u5DF2\u6EE1\uFF0C\u53EF\u7EE7\u7EED\u5206\u6790\u4E0B\u4E00\u6279\u3002|This batch is full. Run analysis again for the next batch.
+\u5206\u7EC4\u5DF2\u8FBE\u4E0A\u9650\uFF0C\u90E8\u5206\u95EE\u9898\u672A\u5217\u51FA\u3002|Group limit reached. Some issues are omitted.
+\u5F53\u524D\u8303\u56F4\u6682\u65E0\u95EE\u9898\u8BB0\u5F55\u3002|No issues in the selected scope.
+\u8BF7\u5148\u5728\u5B66\u4E60\u914D\u7F6E\u4E2D\u9009\u62E9\u52A9\u7406\u548C\u7528\u6237\u3002|Select an assistant and users in Learning settings first.
+\u5C1A\u65E0\u5DF2\u767B\u8BB0\u7684\u7ECF\u9A8C\u6280\u80FD\u3002|No experience skills registered.
+\u6B63\u5728\u8BFB\u53D6\u7ECF\u9A8C\u5E93\u2026|Loading experience library\u2026
+\u65E0\u6CD5\u8BFB\u53D6\u7ECF\u9A8C\u5E93|Unable to load the experience library
+\u5185\u5BB9\u4E0E\u7248\u672C|Content and revisions
+\u5BA1\u6838\u4EFB\u52A1\u4E0A\u9650|Approved rounds / Token ceiling
+\u670D\u52A1\u5668\u5C1A\u672A\u767B\u8BB0\u5BA1\u6838\u4EFB\u52A1\u3002\u53EF\u5148\u914D\u7F6E\u81EA\u52A8\u5206\u6790\u3002|No approved jobs are registered. You can configure automatic analysis first.
+\u8BF7\u9009\u62E9\u4E0E\u52A9\u7406\u5339\u914D\u7684\u5BA1\u6838\u4EFB\u52A1\u3002|Select an approved job matching this assistant.
+\u8BE5\u4EFB\u52A1\u4EC5\u652F\u6301\u4EBA\u5DE5\u53D1\u5E03\u3002|This job requires manual publication.
+\u4EFB\u52A1\u7B56\u7565\u5141\u8BB8\u81EA\u52A8\u53D1\u5E03\u3002|The job policy allows automatic publication.
+\u6CA1\u6709\u5339\u914D\u7684\u7528\u6237|No matching users
+\u5DF2\u9884\u7559\u9884\u7B97|Budget reserved
+\u7B49\u5F85\u542F\u52A8|Ready
+\u5F85\u6838\u5BF9|Needs reconciliation
+\u7B49\u5F85\u66F4\u591A\u6837\u672C|Waiting for samples
+\u5B66\u4E60\u4E2D|Learning
+\u5DF2\u53D1\u5E03|Published
+\u7070\u5EA6\u89C2\u5BDF|Pilot
+\u5F85\u53D1\u5E03|Awaiting publication
+\u9A8C\u8BC1\u672A\u901A\u8FC7|Validation failed
+\u7559\u51FA\u6D4B\u8BD5\u672A\u901A\u8FC7|Holdout failed
+\u7070\u5EA6\u672A\u901A\u8FC7|Pilot failed
+\u7ECF\u9A8C\u672A\u53D8\u5316|No change
+\u5DF2\u8FBE\u8F6E\u6570\u4E0A\u9650|Round limit reached
+\u9A8C\u8BC1\u5F85\u5BA1\u6838|Review validation
+\u7559\u51FA\u6D4B\u8BD5\u5F85\u5BA1\u6838|Review holdout
+\u5DF2\u5206\u6790|Analyzed
+\u5DF2\u5904\u7406|Processed
+\u5DF2\u76D1\u63A7|Monitored
+\u5DE5\u5177\u7ED3\u679C\u672A\u77E5|Unknown tool outcome
+\u7528\u6237\u8D1F\u9762\u53CD\u9988|Negative feedback
+\u6743\u9650\u4E0D\u8DB3|Insufficient permissions
+\u91CD\u590D\u4FEE\u6B63\u53C2\u6570|Repeated corrections
+\u91CD\u590D\u8C03\u7528|Repeated calls
+\u9700\u67E5\u770B\u8FFD\u8E2A|Inspect trace
+\u7F3A\u5C11\u7528\u91CF|Usage unavailable
+Token \u6D88\u8017\u504F\u9AD8|High Token usage
+\u5DE5\u5177\u5931\u8D25\u540E\u5DF2\u6062\u590D|Recovered tool failure
+\u5DF2\u624B\u52A8\u56DE\u9000|Manually restored
+\u89C2\u5BDF\u4E2D|Monitoring
+\u6548\u679C\u9000\u5316|Regression
+\u8BAD\u7EC3\u68C0\u67E5\u5931\u8D25|Training checks failed
+\u5019\u9009\u4EA4\u4ED8\u5931\u8D25|Candidate delivery failed
+\u7B49\u5F85\u5BA1\u6838\u4EA4\u4ED8\u7ED3\u679C|Awaiting delivery review
+\u5355\u6B21\u6D88\u8017\u8D85\u9650|Run above cost limit
+\u4EA4\u4ED8\u6210\u672C\u8D85\u9650|Delivery above cost limit
+\u65E0\u5173\u4EFB\u52A1\u8BFB\u53D6\u4E86\u7ECF\u9A8C|Unrelated task read experience
+\u5019\u9009\u7ECF\u9A8C\u672A\u88AB\u6B63\u786E\u8BFB\u53D6|Candidate was not read correctly
+\u8BF7\u5148\u9009\u62E9\u52A9\u7406\u548C\u8981\u5206\u6790\u7684\u7528\u6237|Choose an assistant and users to analyze
+\u786E\u8BA4\u5141\u8BB8\u901A\u8FC7\u72EC\u7ACB\u6D4B\u8BD5\u7684\u7ECF\u9A8C\u81EA\u52A8\u53D1\u5E03\u5230\u5F53\u524D\u670D\u52A1\uFF1F|Allow experiences passing independent tests to be published to this service automatically?
+\u5F00\u542F\u81EA\u52A8\u5B66\u4E60\u5C06\u6309\u5BA1\u6838\u4EFB\u52A1\u8C03\u7528\u6A21\u578B\u5E76\u6D88\u8017 Token\uFF0C\u786E\u8BA4\u7EE7\u7EED\uFF1F|Automatic learning calls the model and consumes Tokens. Continue?
+\u8BF7\u5148\u4FDD\u5B58\u6216\u64A4\u9500\u4FEE\u6539|Save or discard changes first
+\u786E\u8BA4\u6267\u884C\u5DF2\u5BA1\u6838\u4EFB\u52A1\u5E76\u4F7F\u7528\u6A21\u578B\u9884\u7B97\uFF1F|Run this approved job using the model budget?
+\u786E\u8BA4\u53D1\u5E03\u5F53\u524D\u5DF2\u9A8C\u8BC1\u7684\u7ECF\u9A8C\uFF1F|Publish this validated experience?
+\u786E\u8BA4\u6062\u590D\u8BE5\u4EFB\u52A1\u53D1\u5E03\u524D\u7684\u7ECF\u9A8C\u7248\u672C\uFF1F|Restore the previous experience revision?
+\u76D1\u63A7\u53EF\u80FD\u6309\u5DF2\u542F\u7528\u7684\u7B56\u7565\u56DE\u9000\u6216\u505C\u7528\u7ECF\u9A8C\uFF0C\u786E\u8BA4\u7EE7\u7EED\uFF1F|Monitoring may roll back or disable this experience under the enabled policy. Continue?
+\u6B63\u5728\u5904\u7406\uFF0C\u5237\u65B0\u9875\u9762\u53EF\u67E5\u770B\u72B6\u6001\u3002|In progress. Refresh to check the status.
+\u64CD\u4F5C\u5DF2\u5B8C\u6210|Action completed
+\u57FA\u7EBF|Baseline
+\u5019\u9009\u7ECF\u9A8C|Candidate
+Token \u4E2D\u4F4D\u6570|Median Tokens
+\u5B66\u4E60\u8F6E\u6570|Learning rounds
+\u5DF2\u8BB0\u8D26 / \u4E0A\u9650|Charged / limit
+\u7559\u51FA\u6D4B\u8BD5|Holdout
+\u67E5\u770B\u5019\u9009\u7ECF\u9A8C|View candidate
+\u76D1\u63A7\u6837\u672C|Monitoring samples
+\u5DF2\u6062\u590D\u7248\u672C|Revision restored
+\u9009\u62E9\u4EFB\u52A1|Select job
+\u7ACB\u5373\u5B66\u4E60|Learn now
+\u7EE7\u7EED\u5BA1\u6838\u4EFB\u52A1|Resume reviewed job
+\u5BA1\u6838\u53D1\u5E03|Approve publication
+\u68C0\u67E5\u6548\u679C|Check impact
+\u56DE\u9000\u524D\u7248|Restore previous
+\u6700\u8FD1\u4E00\u6B21\u7528\u91CF|Latest usage
+\u67E5\u770B\u8FD0\u884C\u8FFD\u8E2A|View trace
+\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0|Revision changed. Refresh first.
+\u786E\u8BA4\u505C\u7528\u8FD9\u6761\u7ECF\u9A8C\uFF1F|Disable this experience?
+\u786E\u8BA4\u542F\u7528\u8FD9\u6761\u7ECF\u9A8C\uFF1F|Enable this experience?
+\u914D\u7F6E\u5DF2\u88AB\u5176\u4ED6\u7BA1\u7406\u5458\u4FEE\u6539\uFF0C\u8BF7\u64A4\u9500\u4FEE\u6539\u540E\u5237\u65B0|Settings changed elsewhere. Discard changes and refresh.
+\u670D\u52A1\u6B63\u5E38|Service online
+Embedding \u5411\u91CF\u6A21\u578B|Embedding model
+\u5386\u53F2\u5BF9\u8BDD\u8BED\u4E49\u68C0\u7D22|Semantic chat history search
+\u8BFB\u53D6\u914D\u7F6E\u4E2D|Loading settings
+1024 \u7EF4|1024 dimensions
+\u63A5\u5165\u65B9\u5F0F|Connection
+\u672C\u5730\u90E8\u7F72|Local deployment
+API \u8C03\u7528|Remote API
+\u6267\u884C\u8BBE\u5907|Compute device
+\u663E\u5361\u7F16\u53F7|GPU index
+\u670D\u52A1\u7AEF\u6A21\u578B\u76EE\u5F55|Model directory on server
+\u4F7F\u7528\u542B\u6709 bge.onnx \u548C vocab.txt \u7684 BGE \u76EE\u5F55\u3002GPU \u6A21\u5F0F\u4F1A\u9A8C\u8BC1 CUDA \u5B9E\u9645\u6267\u884C\u3002|Choose a BGE directory with bge.onnx and vocab.txt. GPU mode verifies CUDA execution.
+\u5B8C\u6574\u63A5\u53E3\u5730\u5740|Full endpoint URL
+\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u94A5|Remove saved API key
+\u4F7F\u7528 OpenAI \u517C\u5BB9\u7684\u6279\u91CF\u5411\u91CF\u63A5\u53E3\u3002\u542F\u7528\u540E\uFF0C\u5F53\u524D\u68C0\u7D22\u95EE\u9898\u548C\u540C\u4F1A\u8BDD\u7684\u65E7\u63D0\u95EE\u6458\u5F55\u4F1A\u53D1\u9001\u81F3\u8BE5\u63A5\u53E3\u3002\u66F4\u6362\u5730\u5740\u540E\u9700\u91CD\u65B0\u586B\u5199\u5BC6\u94A5\u3002|Use an OpenAI-compatible batch embeddings endpoint. The current search query and older prompt excerpts from the same chat will be sent to this endpoint. Re-enter the key if you change the URL.
+\u9A8C\u8BC1\u5E76\u4FDD\u5B58|Verify and save
+\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4FDD\u7559\u73B0\u6709\u5BC6\u94A5|Leave blank to keep the saved key
+\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25|Unable to load settings
+\u5F53\u524D\u914D\u7F6E\u5DF2\u52A0\u8F7D|Current settings loaded
+\u5F53\u524D\u6A21\u578B\u5C1A\u672A\u5C31\u7EEA\uFF0C\u8BF7\u6D4B\u8BD5\u8FDE\u63A5|Model unavailable. Test the connection.
+\u6D4B\u8BD5\u901A\u8FC7\uFF0C\u672A\u66F4\u6539\u5F53\u524D\u914D\u7F6E|Test passed. Current settings are unchanged.
+\u5DF2\u9A8C\u8BC1\u5E76\u4FDD\u5B58\uFF0C\u65B0\u8BF7\u6C42\u5C06\u4F7F\u7528\u6B64\u914D\u7F6E|Verified and saved for new requests
+\u6B63\u5728\u9A8C\u8BC1\u5411\u91CF\u6A21\u578B\u2026|Testing the embedding model\u2026
+\u6D4B\u8BD5\u8FDE\u63A5|Test connection
+\u91CD\u65B0\u52A0\u8F7D|Reload
+\u5C1A\u672A\u4FDD\u5B58|Unsaved changes
+\u672A\u914D\u7F6E|Not configured
+\u53EF\u9009|Optional
+\u65E0\u6CD5\u8BFB\u53D6\u6216\u4FDD\u5B58\u5411\u91CF\u6A21\u578B\u914D\u7F6E\uFF0C\u8BF7\u68C0\u67E5\u914D\u7F6E\u76EE\u5F55\u6743\u9650|Cannot access embedding settings. Check directory permissions.
+\u5411\u91CF\u6A21\u578B\u6B63\u5728\u52A0\u8F7D\u6216\u6D4B\u8BD5\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5|The embedding model is busy. Try again shortly.
+\u914D\u7F6E\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u540E\u518D\u4FDD\u5B58|Settings changed. Reload before saving.
+\u8BF7\u68C0\u67E5\u670D\u52A1\u7AEF\u6A21\u578B\u76EE\u5F55\u4E2D\u7684 bge.onnx\u3001vocab.txt \u548C ONNX \u8FD0\u884C\u5E93|Check bge.onnx, vocab.txt and ONNX Runtime on the server.
+GPU \u63A8\u7406\u672A\u901A\u8FC7\uFF0C\u8BF7\u68C0\u67E5\u663E\u5361\u7F16\u53F7\u3001\u53EF\u7528\u663E\u5B58\u548C CUDA \u8FD0\u884C\u5E93|GPU inference failed. Check the GPU index, available memory and CUDA libraries.
+\u8BF7\u586B\u5199\u6A21\u578B\u540D\u53CA\u4EE5 /embeddings \u7ED3\u5C3E\u7684 HTTPS \u5730\u5740\u3002\u672C\u673A\u56DE\u73AF\u5730\u5740\u5141\u8BB8 HTTP\u3002|Enter a model name and an HTTPS URL ending in /embeddings. HTTP is allowed on loopback.
+\u5411\u91CF\u63A5\u53E3\u672A\u54CD\u5E94\u6216\u62D2\u7EDD\u8BF7\u6C42\uFF0C\u8BF7\u68C0\u67E5\u5730\u5740\u3001\u6A21\u578B\u548C\u6279\u91CF\u8F93\u5165\u652F\u6301|The endpoint timed out or rejected the request. Check the URL, model and batch support.
+\u5411\u91CF\u63A5\u53E3\u8BA4\u8BC1\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5 API Key|Authentication failed. Check the API key.
+\u5411\u91CF\u6A21\u578B\u5FC5\u987B\u8F93\u51FA 1024 \u7EF4\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u914D\u7F6E|The model must return 1024 dimensions.
+\u8FD4\u56DE\u7684\u5411\u91CF\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u6279\u91CF\u54CD\u5E94\u683C\u5F0F\u3001\u7D22\u5F15\u548C\u6570\u503C|Invalid vectors. Check the batch response format, indices and values.
+\u53EF\u9009\u52A9\u7406\u89D2\u8272|Available assistants
+\u9ED8\u8BA4\u52A9\u7406\u59CB\u7EC8\u53EF\u9009\u3002\u52FE\u9009\u5176\u4ED6\u89D2\u8272\u540E\uFF0C\u7528\u6237\u53EF\u4EE5\u5728\u8BBE\u7F6E\u4E2D\u5207\u6362\u65B0\u5BF9\u8BDD\u7684\u52A9\u7406\u3002|The default assistant is always available. Select additional assistants to let this user switch in Settings for new chats.
+\u52A9\u7406\u89D2\u8272|Assistant role
+\u5207\u6362\u52A9\u7406|Switch assistant
+\u5207\u6362\u540E\u4EC5\u5BF9\u65B0\u5BF9\u8BDD\u751F\u6548\uFF0C\u5DF2\u6709\u5BF9\u8BDD\u7EE7\u7EED\u4F7F\u7528\u539F\u52A9\u7406\u3002|Switching applies to new chats. Existing chats keep their original assistant.
+\u5DF2\u5207\u6362\u52A9\u7406\uFF0C\u65B0\u5BF9\u8BDD\u5C06\u4F7F\u7528\u8BE5\u89D2\u8272\u3002|Assistant switched for new chats.
+\u8BE5\u52A9\u7406\u5DF2\u4E0D\u53EF\u9009\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9|This assistant is no longer available. Choose another assistant.
+\u6B64\u5BF9\u8BDD\u7684\u52A9\u7406\u5DF2\u4E0D\u53EF\u7528\uFF0C\u8BF7\u65B0\u5EFA\u5BF9\u8BDD|The assistant for this chat is no longer available. Start a new chat.
+\u5DF2\u4E0D\u53EF\u7528|Unavailable
+\u53EA\u80FD\u9009\u62E9\u5DF2\u542F\u7528\u5E76\u53D1\u5E03\u7684\u52A9\u7406|Select an enabled and published assistant.
+\u6309\u8F6E\u68C0\u67E5\u6267\u884C\u7ED3\u679C\u3001\u8C03\u7528\u8DEF\u5F84\u548C Token \u7528\u91CF\u3002|Inspect outcomes, call paths and token usage by turn.
+\u6700\u8FD1 200 \u4E2A\u4F1A\u8BDD|Latest 200 conversations
+\u641C\u7D22\u7528\u6237\u3001\u4F1A\u8BDD\u3001\u6D88\u606F\u6216\u72B6\u6001|Search users, conversations, messages or status
+\u7B5B\u9009\u4F1A\u8BDD|Filter conversations
+\u6709\u5F02\u5E38|With issues
+\u67E5\u770B\u6700\u8FD1\u5F02\u5E38|Latest affected run
+\u6267\u884C\u8BCA\u65AD|Run diagnostics
+\u672C\u8F6E\u5BFC\u822A|Run navigation
+\u590D\u5236\u672C\u8F6E\u94FE\u63A5|Copy run link
+\u53EA\u770B\u5F02\u5E38\u8C03\u7528|Only show affected calls
+\u7ED3\u679C\u5F85\u6838\u5BF9|Outcome unconfirmed
+\u6C99\u76D2\u6267\u884C\u5931\u8D25|Sandbox execution failed
+\u6267\u884C\u540E\u5931\u8D25|Failed after execution
+\u6388\u6743\u4E0D\u8DB3 \xB7 \u672A\u6267\u884C|Not authorized \xB7 Not executed
+\u670D\u52A1\u4E0D\u53EF\u7528 \xB7 \u672A\u6267\u884C|Service unavailable \xB7 Not executed
+\u63D0\u4EA4\u524D\u62D2\u7EDD|Rejected before submission
+Token \u9884\u7B97\u8017\u5C3D|Token budget exhausted
+\u7EA0\u9519 Token \u9884\u7B97\u8017\u5C3D|Correction token budget exhausted
+\u4E0A\u4E0B\u6587\u8D85\u51FA\u9650\u5236|Context limit reached
+\u6A21\u578B\u8BF7\u6C42\u6B21\u6570\u8FBE\u5230\u4E0A\u9650|Model request limit reached
+\u5DE5\u5177\u8C03\u7528\u6B21\u6570\u8FBE\u5230\u4E0A\u9650|Tool call limit reached
+\u91CD\u590D\u8C03\u7528\u8FBE\u5230\u4E0A\u9650|Repeated call limit reached
+\u8F93\u5165\u6821\u9A8C\u672A\u901A\u8FC7|Input validation failed
+\u5DE5\u5177\u6267\u884C\u5931\u8D25|Tool execution failed
+\u6267\u884C\u8BB0\u5F55\u4FDD\u5B58\u5931\u8D25|Failed to save execution record
+\u6A21\u578B\u54CD\u5E94\u4E0D\u5B8C\u6574|Incomplete model response
+\u6A21\u578B\u7ED3\u675F\u56DE\u590D\u65F6\uFF0C\u4ECD\u672A\u6EE1\u8DB3\u6267\u884C\u8981\u6C42|The model finished before the execution requirements were met
+\u5BF9\u7167\u6700\u540E\u4E00\u6B21\u6A21\u578B\u56DE\u590D\u548C\u5DE5\u5177\u56DE\u6267\uFF0C\u786E\u8BA4\u54EA\u4E00\u6B65\u6CA1\u6709\u5B8C\u6210\u3002|Compare the last model reply with the tool receipts to find the unfinished step.
+\u5DE5\u4F5C\u6D41\u4ECD\u6709\u5FC5\u9700\u6B65\u9AA4\u672A\u5B8C\u6210|Required workflow steps remain unfinished
+\u6838\u5BF9\u6700\u540E\u4E00\u6B21\u6267\u884C\u56DE\u6267\u4E2D\u7684\u540E\u7EED\u6B65\u9AA4\u548C\u4EA4\u4ED8\u8981\u6C42\u3002|Check the last receipt for required follow-up steps and deliverables.
+\u672A\u5B8C\u6210\u6267\u884C\uFF0C\u8FC7\u7A0B\u4E2D\u6709\u5F02\u5E38\u8C03\u7528|Execution incomplete with tool issues
+\u5148\u68C0\u67E5\u5F02\u5E38\u8C03\u7528\u7684\u56DE\u6267\uFF0C\u786E\u8BA4\u8BE5\u6B65\u9AA4\u662F\u5426\u5DF2\u6062\u590D\u3002|Check the affected tool receipt to see if the step recovered.
+\u672C\u8F6E\u80FD\u529B\u68C0\u7D22\u5747\u672A\u547D\u4E2D\uFF0C\u672A\u53D6\u5F97\u6267\u884C\u7ED3\u679C|No searches matched and execution did not complete
+\u68C0\u67E5\u68C0\u7D22\u6761\u4EF6\u3001\u52A9\u7406\u6388\u6743\u548C\u670D\u52A1\u5C31\u7EEA\u72B6\u6001\u3002\u68C0\u7D22\u4E3A\u7A7A\u4E0D\u80FD\u5355\u72EC\u8BC1\u660E\u7F3A\u5C11\u6743\u9650\u3002|Check search terms, assistant access and service readiness. Empty searches alone do not establish a permission issue.
+\u53EA\u5B8C\u6210\u4E86\u51C6\u5907\u64CD\u4F5C\uFF0C\u672A\u6267\u884C\u5B9E\u9645\u4EFB\u52A1|Only preparation completed. The task did not run.
+\u8BF7\u6838\u5BF9\u52A9\u7406\u548C\u4EFB\u52A1\u662F\u5426\u5339\u914D\u3002\u6240\u9700\u80FD\u529B\u672A\u5217\u51FA\u65F6\uFF0C\u68C0\u67E5\u52A9\u7406\u6388\u6743\u548C\u670D\u52A1\u5C31\u7EEA\u72B6\u6001\u3002|Check whether the assistant fits the task. If a capability is missing, check assistant access and service readiness.
+\u6A21\u578B\u7ED3\u675F\u56DE\u590D\u524D\uFF0C\u6CA1\u6709\u6210\u529F\u6267\u884C\u4EFB\u52A1|The model finished without a successful execution
+\u6267\u884C\u52A9\u7406|Run assistant
+\u5DF2\u8BFB\u53D6\u6280\u80FD|Skills read
+\u672C\u8F6E\u53EF\u7528\u7684\u6269\u5C55\u80FD\u529B|Extensions available for this run
+\u672C\u8F6E\u5FEB\u7167\u4E2D\u6CA1\u6709\u6269\u5C55\u80FD\u529B|No extensions in this run\u2019s snapshot
+\u6700\u8FD1\u5F02\u5E38\u8C03\u7528|Latest affected call
+\u8C03\u7528\u72B6\u6001|Call status
+\u5B9E\u9645\u8C03\u7528|Tools called
+\u6267\u884C\u5224\u5B9A|Execution check
+\u6240\u6709\u8C03\u7528\u90FD\u6210\u529F\u8FD4\u56DE\uFF0C\u4F46\u5747\u672A\u8BA1\u4E3A\u4EFB\u52A1\u6267\u884C\u3002|All calls returned successfully. None counted as task execution.
+\u6A21\u578B\u6700\u540E\u56DE\u590D\uFF08\u8282\u9009\uFF09|Final model reply (excerpt)
+\u67E5\u770B\u6A21\u578B\u5B8C\u6574\u56DE\u590D \u2192|View full model reply \u2192
+\u6267\u884C\u7ED3\u675F\u4F9D\u636E|Why execution stopped
+\u672C\u8F6E\u53EF\u7528\u6280\u80FD|Skills available for this run
+\u672C\u8F6E MCP \u670D\u52A1|MCP services for this run
+\u5176\u4ED6\u6269\u5C55|Other extensions
+\u663E\u793A\u8303\u56F4|Display limit
+\u4EC5\u5217\u51FA\u524D 64 \u9879\u80FD\u529B|Only the first 64 capabilities are shown
+\u7F3A\u5C11\u6267\u884C\u7ED3\u679C|Missing execution result
+\u6A21\u578B\u8FD4\u56DE\u7684\u8C03\u7528\u683C\u5F0F\u65E0\u6548|Invalid call format from model
+\u4FEE\u6B63\u540E\u53C2\u6570\u672A\u53D8\u5316|Correction did not change arguments
+\u6A21\u578B\u8BF7\u6C42\u5931\u8D25|Model request failed
+\u5F02\u5E38\u4E8B\u4EF6|Exception
+\u6267\u884C\u6682\u505C|Execution paused
+\u5DF2\u5B8C\u6210\uFF0C\u8FC7\u7A0B\u4E2D\u51FA\u73B0\u5F02\u5E38|Completed with earlier issues
+\u6267\u884C\u4E2D\u51FA\u73B0\u8FC7\u5F02\u5E38|Issues during execution
+\u67E5\u770B\u8FD0\u884C\u8BE6\u60C5|View run details
+\u672A\u8BB0\u5F55\u660E\u786E\u7684\u7ED3\u675F\u539F\u56E0\uFF0C\u8BF7\u6838\u5BF9\u6267\u884C\u4E8B\u4EF6\u3002|No explicit stop reason was recorded. Check the events.
+\u76F8\u5173\u8BB0\u5F55 \xB7 \u6700\u8FD1\u4F18\u5148|Related records \xB7 Latest first
+\u5B9A\u4F4D\u4E8B\u4EF6 \u2192|Go to event \u2192
+\u67E5\u770B\u56DE\u6267 \u2192|View result \u2192
+\u8DE8\u9875\u4EC5\u5217\u51FA\u6700\u8FD1 12 \u6761\u5F02\u5E38\u4E8B\u4EF6\uFF0C\u53EF\u7FFB\u9875\u67E5\u770B\u66F4\u65E9\u8BB0\u5F55\u3002|Only the last 12 issues are linked across pages. Browse earlier pages for more.
+\u4EFB\u52A1\u7B5B\u9009|Filter tasks
+\u5168\u90E8\u4EFB\u52A1|All tasks
+\u67E5\u770B\u5F02\u5E38 \u2192|View issue \u2192
 \u5916\u90E8\u5E94\u7528|External applications
+\u5E94\u7528\u7BA1\u7406|Application management
 \u5141\u8BB8\u5E94\u7528\u540E\u7AEF\u76F4\u63A5\u4F7F\u7528 Key \u8C03\u7528|Allow direct backend calls with the application key
 \u5BF9\u8BDD\u5FC5\u987B\u5173\u8054\u8BBE\u5907 ID|Conversations require a device ID
 CareNest \u5FC5\u987B\u542F\u7528\u8BBE\u5907\u8981\u6C42\uFF0C\u8C03\u7528\u524D\u6838\u9A8C\u7528\u6237\u4E0E\u8BBE\u5907\u7ED1\u5B9A\u3002|CareNest requires devices and must verify user-device bindings before calling.
@@ -69,6 +467,44 @@ Key \u5DF2\u52A0\u5BC6\u4FDD\u5B58\uFF0C\u7BA1\u7406\u5458\u53EF\u786E\u8BA4\u54
 Key \u4EC5\u663E\u793A\u8FD9\u4E00\u6B21\uFF0C\u8BF7\u4FDD\u5B58\u5230\u5E94\u7528\u540E\u7AEF\u7684\u51ED\u636E\u5B58\u50A8\u3002|This key is shown once. Save it in the application's backend credential store.
 \u5E94\u7528 Key|Application key
 \u590D\u5236 Key|Copy key
+\u67E5\u770B\u914D\u7F6E|View configuration
+\u8C03\u7528\u63A5\u53E3\u914D\u7F6E|API configuration
+\u5B8C\u6574\u8C03\u7528\u914D\u7F6E JSON|Full configuration JSON
+\u590D\u5236\u5B8C\u6574\u914D\u7F6E|Copy full configuration
+\u786E\u8BA4\u67E5\u770B\u6B64\u5E94\u7528\u7684\u8C03\u7528\u914D\u7F6E\u53CA Key\uFF1F|View this application's API configuration and key?
+\u8C03\u7528\u914D\u7F6E\u5DF2\u590D\u5236|API configuration copied
+\u8BF7\u624B\u52A8\u590D\u5236\u8C03\u7528\u914D\u7F6E|Please copy the API configuration manually
+\u5E94\u7528\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5|The application no longer exists. Refresh and try again.
+\u5E94\u7528\u914D\u7F6E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u770B|Application configuration changed. Open it again.
+\u7528\u6237 ID \u6309\u5F53\u524D\u767B\u5F55\u7528\u6237\u52A8\u6001\u586B\u5199\uFF1B\u8BBE\u5907 ID \u6309\u5B9E\u9645\u8BBE\u5907\u586B\u5199\u3002|Set the user ID for the current signed-in user and the device ID for the actual device.
+\u8BBE\u5907\u8C03\u7528\u4F20\u8BBE\u5907 ID\uFF1B\u7528\u6237\u8C03\u7528\u4F20\u7528\u6237 ID\uFF0C\u4E8C\u9009\u4E00\u3002|Send a device ID for device calls or a user ID for user calls, not both.
+\u6BCF\u6B21\u8BF7\u6C42\u53EA\u4F20\u552F\u4E00\u7684 User_Id\u3002|Send only the unique User_Id with each request.
+\u8C03\u7528\u793A\u4F8B|API examples
+\u76F4\u63A5\u53D1\u9001\u6D88\u606F\u5373\u53EF\u6D41\u5F0F\u63A5\u6536\u56DE\u590D\uFF0C\u65E0\u9700\u5148\u521B\u5EFA\u4F1A\u8BDD\u3002\u7CFB\u7EDF\u6309\u5E94\u7528 ID \u548C User_Id \u81EA\u52A8\u590D\u7528\u5BF9\u5E94\u4F1A\u8BDD\u3002|Send a message directly to receive a streamed reply. The service creates or reuses the conversation for the application ID and User_Id.
+\u76F4\u63A5\u53D1\u9001\u5E76\u63A5\u6536\u6D41\u5F0F\u56DE\u590D|Send a message and stream the reply
+MESSAGE_ID \u4E3A\u6BCF\u6761\u65B0\u6D88\u606F\u751F\u6210\u552F\u4E00\u503C\u3002\u540C\u4E00\u6761\u6D88\u606F\u91CD\u8FDE\u65F6\u6CBF\u7528\u539F\u503C\uFF1B\u65B0\u6D88\u606F\u5FC5\u987B\u6362\u65B0\u503C\u3002|Generate a unique MESSAGE_ID for each new message. Keep it when reconnecting to that message; use a new value for a new message.
+accepted \u4E8B\u4EF6\u8FD4\u56DE session_id \u548C run_id\uFF1Btext_delta \u8FD4\u56DE\u589E\u91CF\u6587\u5B57\uFF0Ccomplete \u4E2D\u7684 response.answer \u548C response.artifacts \u8FD4\u56DE\u6700\u7EC8\u6587\u5B57\u548C\u6587\u4EF6\u94FE\u63A5\u3002|The accepted event returns session_id and run_id; text_delta contains incremental text. The complete event contains final text and file links in response.answer and response.artifacts.
+\u65AD\u7EBF\u7EED\u8BFB|Resume after disconnection
+\u4FDD\u7559\u539F\u6D88\u606F\u6B63\u6587\u3001MESSAGE_ID \u548C User_Id\uFF0C\u5C06 LAST_EVENT_ID \u66FF\u6362\u4E3A\u6700\u540E\u6536\u5230\u7684\u4E8B\u4EF6 id\u3002\u91CD\u8FDE\u8BFB\u53D6\u5DF2\u6709\u6267\u884C\uFF0C\u4E0D\u91CD\u590D\u751F\u6210\u3002|Keep the original message body, MESSAGE_ID and User_Id. Set LAST_EVENT_ID to the last received event ID. Reconnection reads the existing Run without generating again.
+\u5206\u6B65\u63A5\u53E3\uFF08\u517C\u5BB9\u5DF2\u6709\u63A5\u5165\uFF09|Separate endpoints (existing integrations)
+\u5DF2\u6709\u63A5\u5165\u53EF\u4EE5\u7EE7\u7EED\u4F7F\u7528\u4EE5\u4E0B\u5206\u6B65\u63A5\u53E3\uFF0C\u540E\u7EED\u6D88\u606F\u590D\u7528\u540C\u4E00\u4E2A SESSION_ID\u3002|Existing integrations can keep using these separate endpoints and reuse the same SESSION_ID for later messages.
+\u590D\u5236\u793A\u4F8B|Copy example
+\u8C03\u7528\u793A\u4F8B\u5DF2\u590D\u5236|API example copied
+\u8BF7\u624B\u52A8\u590D\u5236\u8C03\u7528\u793A\u4F8B|Please copy the API example manually
+\u5C06 APP_ID \u548C APP_KEY \u66FF\u6362\u4E3A\u201C\u67E5\u770B\u914D\u7F6E\u201D\u4E2D\u7684\u5E94\u7528 ID \u548C Key\uFF0CUSER_ID \u586B\u5199\u8C03\u7528\u65B9\u552F\u4E00\u7684 User_Id\u3002|Replace APP_ID and APP_KEY with the application ID and key from View configuration. Set USER_ID to the caller's unique User_Id.
+\u6309\u987A\u5E8F\u521B\u5EFA\u4F1A\u8BDD\u3001\u53D1\u9001\u6D88\u606F\u3001\u8BFB\u53D6\u56DE\u590D\u3002\u540E\u7EED\u6D88\u606F\u590D\u7528\u540C\u4E00\u4E2A SESSION_ID\uFF0C\u4E0D\u8981\u9010\u6761\u521B\u5EFA\u4F1A\u8BDD\u3002|Create a Session, send a message, then read the reply. Reuse SESSION_ID for later messages instead of creating a Session for each message.
+1. \u521B\u5EFA\u4F1A\u8BDD\uFF08\u9996\u6B21\uFF09|1. Create a Session (first use)
+\u4FDD\u5B58\u8FD4\u56DE\u7684 id\uFF0C\u540E\u7EED\u4F5C\u4E3A SESSION_ID\u3002\u76F8\u540C\u4F1A\u8BDD\u56FA\u5B9A\u590D\u7528\u5E42\u7B49\u952E conversation-default\u3002|Save the returned id as SESSION_ID. Reuse the conversation-default idempotency key for the same conversation.
+2. \u53D1\u9001\u6D88\u606F|2. Send a message
+\u5C06 SESSION_ID \u66FF\u6362\u4E3A\u4E0A\u4E00\u6B65\u4FDD\u5B58\u7684\u503C\u3002\u8FD4\u56DE\u7684 run_id \u4F5C\u4E3A RUN_ID\uFF1Bqueued \u53EA\u8868\u793A\u5DF2\u63A5\u53D7\uFF0C\u4E0D\u662F\u6700\u7EC8\u56DE\u590D\u3002|Replace SESSION_ID with the saved value. Save the returned run_id as RUN_ID; queued means accepted, not the final reply.
+3. \u8BFB\u53D6\u56DE\u590D|3. Read the reply
+\u5C06 RUN_ID \u66FF\u6362\u4E3A\u53D1\u9001\u6D88\u606F\u8FD4\u56DE\u7684\u503C\u3002\u4E8B\u4EF6\u6D41\u4E2D\u7684 delta \u662F\u589E\u91CF\u6587\u5B57\uFF0Ccomplete \u4E8B\u4EF6\u4E2D\u7684 response.answer \u548C response.artifacts \u662F\u6700\u7EC8\u6587\u5B57\u548C\u6587\u4EF6\u7ED3\u679C\u3002|Replace RUN_ID with the message's run_id. The stream's delta contains incremental text; response.answer and response.artifacts in the complete event contain the final text and files.
+\u67E5\u8BE2\u5386\u53F2\uFF08\u53EF\u9009\uFF09|Read history (optional)
+\u65AD\u7EBF\u540E\u53EF\u67E5\u8BE2\u5386\u53F2\u6216\u6062\u590D\u4E8B\u4EF6\u6D41\uFF0C\u4E0D\u8981\u56E0\u4E3A\u6CA1\u6709\u7ACB\u5373\u6536\u5230\u56DE\u590D\u800C\u91CD\u590D\u63D0\u4EA4\u6D88\u606F\u3002|After a disconnect, read history or resume the event stream. Do not resubmit a message merely because its reply has not arrived yet.
+\u63A5\u53E3\u5730\u5740|API endpoint
+\u590D\u5236\u5730\u5740|Copy address
+\u63A5\u53E3\u5730\u5740\u5DF2\u590D\u5236|API endpoint copied
+\u8BF7\u624B\u52A8\u590D\u5236\u63A5\u53E3\u5730\u5740|Please copy the API endpoint manually
 \u6B63\u5728\u8BFB\u53D6\u7528\u6237\u6388\u6743|Loading user authorizations
 \u4EC5\u663E\u793A\u6700\u8FD1 200 \u6761\u7528\u6237\u6388\u6743\u3002|Showing the latest 200 user authorizations.
 \u6682\u65E0\u7528\u6237\u6388\u6743|No user authorizations
@@ -226,8 +662,18 @@ Key \u5DF2\u590D\u5236|Key copied
 \u8FD0\u884C\u72B6\u6001\u4E0E\u9884\u7B97|Run status and budget
 \u7ED3\u675F\u539F\u56E0\u4E0E\u5173\u8054\u9519\u8BEF|Completion reason and related errors
 \u7528\u91CF\u5BF9\u8D26\u5F02\u5E38|Usage reconciliation mismatch
+\u63D0\u4EA4\u4E00\u6B21\u6027\u4EFB\u52A1|Submit a one-off task
+\u586B\u5199\u5E94\u7528\u52A9\u7406\u5DF2\u83B7\u6388\u6743\u7684\u5DE5\u4F5C\u6D41\u53CA\u53C2\u6570\u3002\u4FDD\u5B58\u8FD4\u56DE\u7684 run_id\uFF0C\u53EF\u8BFB\u53D6\u8FDB\u5EA6\u548C\u6210\u54C1\u3002|Enter an authorized workflow and its parameters. Save the returned run_id to retrieve progress and outputs.
+\u67E5\u8BE2\u8FDB\u884C\u4E2D\u7684\u4EFB\u52A1|List active tasks
+\u9875\u9762\u91CD\u65B0\u6253\u5F00\u65F6\u8BFB\u53D6\u5F53\u524D User_Id \u7684\u4EFB\u52A1\uFF0C\u518D\u7528 run_id \u63A5\u56DE\u4E8B\u4EF6\u6D41\u3002|When reopening the page, list tasks for the current User_Id and reconnect to the event stream using run_id.
 \u8FD0\u884C\u8F68\u8FF9\u5DF2\u540C\u6B65|Trace synchronized
+\u8BFB\u53D6\u8F68\u8FF9\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5|Unable to load trace. Refresh to retry.
 \u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u8F68\u8FF9|Loading trace
+\u6B63\u5728\u52A0\u8F7D\u4F1A\u8BDD\u2026|Loading conversation\u2026
+\u6B63\u5728\u52A0\u8F7D\u6267\u884C\u8BE6\u60C5\u2026|Loading run details\u2026
+\u6B63\u5728\u52A0\u8F7D\u8C03\u7528\u53C2\u6570\u2026|Loading arguments\u2026
+\u6B63\u5728\u52A0\u8F7D\u8FD4\u56DE\u7ED3\u679C\u2026|Loading result\u2026
+\u8BFB\u53D6\u5931\u8D25\uFF0C\u70B9\u51FB\u91CD\u8BD5|Could not load. Click to retry.
 \u8FD0\u884C\u4E2D|Running
 \u8FD0\u884C\u4E2D \xB7 \u81EA\u52A8\u5237\u65B0|Running \xB7 Auto-refresh
 \u672A\u63D0\u4F9B|Not provided
@@ -589,8 +1035,20 @@ Anthropic \u63A5\u53E3|Anthropic API
 LLM \u9AD8\u7EA7\u914D\u7F6E|Advanced LLM settings
 \u601D\u8003\u6A21\u5F0F|Reasoning mode
 \u5173\u95ED\u601D\u8003|Disable reasoning
+\u5173\u95ED\u601D\u8003 \xB7 none|Off \xB7 none
+\u4F4E \xB7 low|Low \xB7 low
+\u4E2D \xB7 medium|Medium \xB7 medium
+\u9AD8 \xB7 high|High \xB7 high
+\u6700\u9AD8 \xB7 xhigh|Extra high \xB7 xhigh
+\u4EC5\u5F71\u54CD\u5F53\u524D\u6A21\u578B\u3002\u53EF\u7528\u6863\u4F4D\u53D6\u51B3\u4E8E\u6A21\u578B\u670D\u52A1\u3002|Applies to this model only. Supported levels depend on the provider.
+\u65E7\u914D\u7F6E\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9|Legacy setting, select a level
 \u9ED8\u8BA4\u5173\u95ED|Disabled by default
 \u6700\u5927\u8F93\u51FA Token|Maximum output tokens
+\u5355\u6B21\u8F93\u51FA\u4E0A\u9650\u3002\u8F93\u5165\u548C\u8F93\u51FA\u5171\u7528\u4E0A\u4E0B\u6587\u7A97\u53E3\u3002|Per-request limit. Input and output share the context window.
+\u6A21\u578B\u5355\u6B21\u8F93\u51FA\u8FBE\u5230\u4E0A\u9650|Model output limit reached
+\u672C\u6B21\u8F93\u5165 Token|Request input tokens
+\u672C\u6B21\u8F93\u51FA Token|Request output tokens
+\u8BF7\u6838\u5BF9\u6A21\u578B\u7684\u6700\u5927\u8F93\u51FA\u548C\u4E0A\u4E0B\u6587\u5269\u4F59\u7A7A\u95F4\u3002\u53EF\u63D0\u9AD8\u8F93\u51FA\u4E0A\u9650\uFF0C\u6216\u5C06\u957F\u5185\u5BB9\u5206\u6279\u751F\u6210\u3002|Check the output cap and remaining context. Increase the cap or split long outputs into smaller batches.
 \u8F93\u51FA\u957F\u5EA6\u63A7\u5236|Output length
 \u4E0D\u53D1\u9001\u8F93\u51FA\u4E0A\u9650\uFF08\u7531\u6A21\u578B\u670D\u52A1\u51B3\u5B9A\uFF09|Omit output limit (provider default)
 \u4E0D\u53D1\u9001\u4E0A\u9650\u65F6\uFF0C\u6A21\u578B\u670D\u52A1\u81EA\u8EAB\u7684\u8F93\u51FA\u9650\u5236\u4ECD\u7136\u6709\u6548\u3002\u4EC5\u9002\u7528\u4E8E\u652F\u6301\u7701\u7565\u8BE5\u53C2\u6570\u7684\u517C\u5BB9\u63A5\u53E3\u3002|The provider output limit still applies. Available only for APIs that support omitting this parameter.
@@ -646,6 +1104,16 @@ LLM\u3001TTS \u4E0E ASR \u5206\u7EC4\u663E\u793A\uFF1B\u5DF2\u542F\u7528\u6A21\u
 \u5934\u50CF|Avatar
 \u5934\u50CF\u9884\u89C8|Avatar preview
 \u9009\u62E9\u5934\u50CF|Choose avatar
+\u4E0A\u4F20\u5934\u50CF|Upload image
+\u9ED8\u8BA4\u5934\u50CF|Preset avatars
+\u9009\u62E9\u9ED8\u8BA4\u5934\u50CF|Choose a preset avatar
+\u9009\u62E9\u540E\u53EF\u9884\u89C8\uFF0C\u4FDD\u5B58\u52A9\u7406\u540E\u751F\u6548\u3002|Preview your choice, then save the assistant to apply it.
+\u5934\u50CF\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00|Could not load avatars. Reopen the picker to retry.
+\u9009\u62E9\u52A9\u7406\u8FDB\u884C\u7F16\u8F91\u3002|Select an assistant to edit.
+\u4FDD\u5B58\u4FEE\u6539|Save changes
+\u6B63\u5728\u52A0\u8F7D\u52A9\u7406\u2026|Loading assistants\u2026
+\u91CD\u65B0\u52A0\u8F7D\u52A9\u7406|Reload assistants
+\u8FD8\u6CA1\u6709\u667A\u80FD\u52A9\u7406\u3002\u586B\u5199\u8868\u5355\u540E\u4FDD\u5B58\u5373\u53EF\u521B\u5EFA\u3002|Complete the form and save to create your first assistant.
 \u79FB\u9664\u56FE\u7247|Remove image
 \u6587\u5B57\u5934\u50CF|Text avatar
 PNG\u3001JPEG \u6216 WebP\uFF0C\u6700\u5927 2 MiB|PNG, JPEG or WebP, up to 2 MiB
@@ -806,6 +1274,9 @@ MCP \u8D44\u6E90\u58F0\u660E|MCP resource declarations
 \u521B\u4F5C|Create
 \u60F3\u8C61|Imagine
 \u65B0\u5BF9\u8BDD|New chat
+\u8FD1 3 \u5929|Last 3 days
+\u6536\u8D77\u8F83\u65E9\u5BF9\u8BDD|Show fewer chats
+\u65B0\u4F1A\u8BDD \xB7 \u53D1\u9001\u540E\u6301\u4E45\u4FDD\u5B58|New chat \xB7 Saved after your first message
 \u65B0\u4F1A\u8BDD \xB7 \u53D1\u9001\u540E\u81EA\u52A8\u4FDD\u5B58|New chat \xB7 Saved after your first message
 \u5BF9\u8BDD|Chat
 \u5BF9\u8BDD\u5BFC\u822A|Chat navigation
@@ -845,6 +1316,10 @@ Enter \u53D1\u9001 \xB7 Shift + Enter \u6362\u884C|Enter to send \xB7 Shift + En
 \u5207\u6362\u4E3A\u6697\u8272\u6A21\u5F0F|Switch to dark theme
 \u5207\u6362\u4E3A\u660E\u4EAE\u6A21\u5F0F|Switch to light theme
 \u5173\u4E8E\u6211\u4EEC|About
+\u8054\u7CFB\u90AE\u7BB1|Contact email
+\u5FAE\u4FE1\u53F7|WeChat ID
+\u4E2A\u4EBA\u4E3B\u9875|Website
+\u5F00\u6E90\u9879\u76EE|Source code
 \u7248\u672C|Version
 \u7248\u672C\u4FE1\u606F|Version information
 \u79EF\u5206\u67E5\u8BE2|Credits
@@ -943,6 +1418,11 @@ MCP \u5DF2\u767B\u8BB0\uFF0C\u6B63\u5728\u68C0\u67E5\u6765\u6E90\u3001\u8FD0\u88
 \u6B63\u5728\u8BFB\u53D6\u80FD\u529B\u2026|Loading capabilities\u2026
 \u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u65E5\u5FD7\u2026|Loading run logs\u2026
 \u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u8F68\u8FF9|Loading trace
+\u6B63\u5728\u52A0\u8F7D\u4F1A\u8BDD\u2026|Loading conversation\u2026
+\u6B63\u5728\u52A0\u8F7D\u6267\u884C\u8BE6\u60C5\u2026|Loading run details\u2026
+\u6B63\u5728\u52A0\u8F7D\u8C03\u7528\u53C2\u6570\u2026|Loading arguments\u2026
+\u6B63\u5728\u52A0\u8F7D\u8FD4\u56DE\u7ED3\u679C\u2026|Loading result\u2026
+\u8BFB\u53D6\u5931\u8D25\uFF0C\u70B9\u51FB\u91CD\u8BD5|Could not load. Click to retry.
 \u6B63\u5728\u8BFB\u53D6\u64CD\u4F5C\u8BB0\u5F55|Loading audit log
 \u6B63\u5728\u8BFB\u53D6\u6743\u9650\u72B6\u6001\u3002|Loading permissions.
 \u6B63\u5728\u8BFB\u53D6\u90AE\u4EF6\u670D\u52A1|Loading email settings
@@ -1193,6 +1673,7 @@ ExoHarness \u5BF9\u8BDD|ExoHarness chat
     const direct = catalog.get(source);
     if (direct !== void 0) return direct;
     const patterns = [
+      [/^(\d+) 次异常$/, (n) => `${n} affected runs`],
       [/^(\d+) 秒后重发$/, (seconds) => `Resend in ${seconds} sec`],
       [/^更新于 (.+)$/, (time) => `Updated at ${time}`],
       [/^上次保存：(.+)$/, (time) => `Last saved: ${time}`],
@@ -1258,6 +1739,8 @@ ExoHarness \u5BF9\u8BDD|ExoHarness chat
     if (example) return `Example: ${example[1]}`;
     const count = source.match(/^(\d+)\s*个(模型|助理)$/);
     if (count) return `${count[1]} ${count[2] === "\u6A21\u578B" ? "models" : "assistants"}`;
+    const moreChats = source.match(/^更多对话（(\d+)）$/);
+    if (moreChats) return "More chats (" + moreChats[1] + ")";
     const action = source.match(/^(打开对话|对话操作|删除对话)[：:](.*)$/);
     if (action) return `${{ "\u6253\u5F00\u5BF9\u8BDD": "Open chat", "\u5BF9\u8BDD\u64CD\u4F5C": "Chat actions", "\u5220\u9664\u5BF9\u8BDD": "Delete chat" }[action[1]]}: ${action[2]}`;
     return source;
@@ -1385,15 +1868,19 @@ ExoHarness \u5BF9\u8BDD|ExoHarness chat
   }
   var pending = /* @__PURE__ */ new Set();
   var scheduled = false;
-  var observer = new MutationObserver((records) => {
+  function collectChanges(records) {
     for (const record of records) {
       if (record.type === "childList") for (const node of record.addedNodes) pending.add(node);
       else pending.add(record.target);
     }
+  }
+  var observer = new MutationObserver((records) => {
+    collectChanges(records);
     if (!scheduled && pending.size) {
       scheduled = true;
       queueMicrotask(() => {
         scheduled = false;
+        collectChanges(observer.takeRecords());
         observer.disconnect();
         for (const node of pending) if (node.isConnected) translateTree(node);
         pending.clear();

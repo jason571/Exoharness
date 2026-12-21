@@ -9,7 +9,7 @@ async fn main() {
     }
     if args.is_empty() || args == ["--help"] {
         println!(
-            "exoharness-evolution run|publish|monitor|watch|status|skill-package|validate [options]\nNative Rust Skill evolution; no Python runtime."
+            "exoharness-evolution run|publish|collect|monitor|watch|status|skill-package|validate [options]\nNative Rust Skill evolution; no Python runtime."
         );
         return;
     }

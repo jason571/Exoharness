@@ -108,3 +108,54 @@ async fn mcp_file_imported_into_offline_sandbox_is_used_without_url_fetch_or_reg
     f.sandbox.stop().await.unwrap();
     f.server.abort();
 }
+
+#[tokio::test]
+async fn changed_inline_plot_after_failure_reaches_schema_then_edit_and_publish() {
+    let bad = "from matplotlib import pyplot as p\np.plot(range(5),range(4))\n";
+    let fixed = "from matplotlib import pyplot as p\np.plot(range(1,5),range(4))\np.savefig('chart.png')\n";
+    let f=fixture(vec![
+        tool("activate_tools",json!({"names":["sandbox_run","workspace_edit"]})),
+        tool("sandbox_run",json!({"runtime":"python","entrypoint":"gen.py","files":{"gen.py":bad},"output_files":["chart.png"]})),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"gen.py","files":{"gen.py":fixed},"output_files":["chart.png"]}}),
+        json!({"fixture_workspace_next":"workspace_edit","fixture_workspace_files":{"gen.py":fixed}}),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"gen.py","output_files":["chart.png"]}}),
+        answer()],true).await;
+    let (session,run)=start_prompt(&f,"Make a growth chart with the correct number of observations.").await;
+    assert_eq!(terminal(&f,&run).await,RunState::Succeeded);
+    let initial=invocation(&f,&session,&run,2).await.result.unwrap();
+    assert!(initial["execution"]["stderr"].as_str().unwrap().contains("same first dimension"));
+    let edited=invocation(&f,&session,&run,4).await;
+    assert_eq!(edited.intent.arguments["files"]["gen.py"],fixed);
+    let done=invocation(&f,&session,&run,5).await.result.unwrap();
+    assert_eq!(initial["workspace_id"],done["workspace_id"]);
+    assert_eq!(done["artifacts"][0]["filename"],"chart.png");
+    assert!(f.upstream.requests.lock().unwrap()[3].to_string().contains("host_input_repair"));
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}
+
+#[tokio::test]
+async fn missing_observation_replans_without_running_unchanged_code_or_rediscovery() {
+    let bad="data = {2019: 10}\nprint(data[2024])\n";
+    let fixed="from pathlib import Path\ndata = {2019: 10}\nPath('values.txt').write_text(str([data.get(y) for y in (2019,2024)]))\n";
+    let f=fixture(vec![
+        tool("activate_tools",json!({"names":["sandbox_run"]})),
+        tool("sandbox_run",json!({"runtime":"python","entrypoint":"main.py","files":{"main.py":bad},"output_files":["values.txt"]})),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"main.py","output_files":["values.txt"]}}),
+        json!({"fixture_workspace_next":"workspace_edit","fixture_workspace_files":{"main.py":fixed}}),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"main.py","output_files":["values.txt"]}}),
+        answer()],true).await;
+    let (session,run)=start_prompt(&f,"Show the observed values and leave the missing observation blank.").await;
+    assert_eq!(terminal(&f,&run).await,RunState::Succeeded);
+    let failed=invocation(&f,&session,&run,2).await.result.unwrap();
+    assert!(failed["execution"]["stderr"].as_str().unwrap().contains("KeyError"));
+    let edit=invocation(&f,&session,&run,4).await;
+    assert_eq!(edit.intent.arguments["workspace_id"],failed["workspace_id"]);
+    assert!(edit.intent.arguments["files"].is_object());
+    assert_eq!(invocation(&f,&session,&run,5).await.result.unwrap()["artifacts"][0]["filename"],"values.txt");
+    assert_eq!(f.upstream.requests.lock().unwrap().len(),6);
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}

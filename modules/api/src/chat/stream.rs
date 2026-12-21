@@ -11,7 +11,10 @@ use axum::{
     Extension,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::sse::{Event, KeepAlive, Sse},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
 };
 use exoharness_contracts::execution::ExecutionEvent;
 use std::{convert::Infallible, time::Duration};
@@ -22,8 +25,11 @@ pub(super) async fn events(
     Extension(principal): Extension<Principal>,
     Path(run): Path<String>,
     headers: HeaderMap,
-) -> Result<impl axum::response::IntoResponse, ApiError> {
-    let after = headers
+) -> Result<Response, ApiError> {
+    with_metadata(state, principal, run, headers, None).await
+}
+pub(super) fn cursor(headers: &HeaderMap) -> Result<u64, ApiError> {
+    headers
         .get("last-event-id")
         .map(|v| v.to_str().ok().and_then(|v| v.parse::<u64>().ok()))
         .unwrap_or(Some(0))
@@ -31,7 +37,16 @@ pub(super) async fn events(
             StatusCode::BAD_REQUEST,
             "invalid_cursor",
             "事件游标不正确",
-        ))?;
+        ))
+}
+pub(super) async fn with_metadata(
+    state: ChatState,
+    principal: Principal,
+    run: String,
+    headers: HeaderMap,
+    metadata: Option<serde_json::Value>,
+) -> Result<Response, ApiError> {
+    let after = cursor(&headers)?;
     let own = principal.id.clone();
     let rid = run.clone();
     let record = storage(state.store.clone(), move |s| s.owned_run(&own, &rid)).await?;
@@ -45,6 +60,19 @@ pub(super) async fn events(
     let owner = principal.id;
     let session = record.session_id;
     let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(32);
+    if let Some(metadata) = metadata {
+        let event = Event::default()
+            .event("chat")
+            .json_data(metadata)
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "stream_metadata",
+                    "事件初始化失败",
+                )
+            })?;
+        let _ = sender.try_send(Ok(event));
+    }
     let mut stop = state.stop.clone();
     tokio::spawn(async move {
         let mut cursor = after;
@@ -98,5 +126,6 @@ pub(super) async fn events(
         }
     });
     Ok(Sse::new(ReceiverStream::new(receiver))
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10))))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
+        .into_response())
 }

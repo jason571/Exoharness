@@ -23,6 +23,16 @@ impl Connection {
         secrets: &SecretStore,
         options: ConnectionOptions,
     ) -> Result<Self> {
+        Self::open(record, permissions, secrets, options, None).await
+    }
+
+    pub(crate) async fn open(
+        record: &StoredCapability,
+        permissions: &[PermissionRecord],
+        secrets: &SecretStore,
+        options: ConnectionOptions,
+        pool: Option<&std::sync::OnceLock<reqwest::Client>>,
+    ) -> Result<Self> {
         let spec = admission::admit(record, permissions)?;
         if options.startup_timeout.is_zero()
             || options.discovery_timeout.is_zero()
@@ -47,12 +57,26 @@ impl Connection {
         config.max_sse_event_size = options.max_result_bytes;
         // No default read timeout: only request inactivity, reset by MCP progress.
         // Redirects cannot leak custom Authorization to another endpoint.
-        let http = reqwest::Client::builder()
-            .connect_timeout(options.startup_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .build()
-            .map_err(|_| McpError::Connection)?;
+        // Share only sockets. Session IDs, headers, progress, cancellation and
+        // lifecycle are private to this newly initialized MCP connection.
+        let http = if let Some(client) = pool.and_then(|p| p.get()) {
+            client.clone()
+        } else {
+            let client = reqwest::Client::builder()
+                .connect_timeout(options.startup_timeout)
+                .pool_idle_timeout(std::time::Duration::from_secs(30))
+                .pool_max_idle_per_host(4)
+                .retry(reqwest::retry::never())
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .build()
+                .map_err(|_| McpError::Connection)?;
+            if let Some(pool) = pool {
+                pool.get_or_init(|| client).clone()
+            } else {
+                client
+            }
+        };
         let transport = StreamableHttpClientTransport::with_client(http, config);
         let (progress, _) = broadcast::channel(256);
         let service = timeout(

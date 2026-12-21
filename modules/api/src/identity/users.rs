@@ -90,21 +90,24 @@ pub(crate) async fn detail(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, IdentityError> {
     let user_id = id.clone();
-    let (account, assistant_id, policy) = work(state.store.clone(), move |store| {
+    let (account, choices, policy) = work(state.store.clone(), move |store| {
         Ok((
             store.user_account(&user_id)?,
-            store.user_agent_profile_id(&user_id)?,
+            store.assistant_choices(&user_id)?,
             store.user_capability_policy(&user_id)?,
         ))
     })
     .await?;
     let account = account.ok_or_else(IdentityError::not_found)?;
+    let choices = choices.ok_or_else(IdentityError::not_found)?;
     let mut value = projection(
         &state,
         account,
-        assistant_id.unwrap_or_else(|| DEFAULT_AGENT_PROFILE_ID.into()),
+        choices.default_id,
         policy.unwrap_or_default(),
     );
+    value["selectable_assistant_ids"] = json!(choices.additional);
+    value["selected_assistant_id"] = json!(choices.selected);
     value["conversations"] = json!(
         storage(state.api.execution.0.clone(), move |store| store
             .user_conversations(&id, 100))
@@ -151,14 +154,38 @@ pub(crate) async fn assign(
 #[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
     policy: UserCapabilityPolicy,
+    selectable_assistant_ids: Option<Vec<String>>,
 }
 pub(crate) async fn policy(
     State(state): State<IdentityState>,
     Path(id): Path<String>,
     Json(input): Json<Policy>,
 ) -> Result<Json<Value>, IdentityError> {
+    let mut ids = input.selectable_assistant_ids;
+    if let Some(values) = ids.as_mut() {
+        values.sort();
+        values.dedup();
+        if values.iter().any(|id| id.is_empty() || id.len() > 64) {
+            return Err(exoharness_identity::AuthError::Validation("无效的助理 ID".into()).into());
+        }
+    }
+    let assistants = state.assistants;
     let policy = work(state.store, move |store| {
-        store.set_user_capability_policy(&id, input.policy)
+        let Some(ids) = ids else {
+            return store.set_user_capability_policy(&id, input.policy);
+        };
+        assistants
+            .with_assignable(&ids, || {
+                store.set_user_permissions(&id, input.policy, Some(&ids))
+            })
+            .map_err(|e| match e {
+                exoharness_configuration::ConfigurationError::Conflict => {
+                    exoharness_identity::AuthError::Conflict("助理配置正在更新，请刷新重试".into())
+                }
+                _ => {
+                    exoharness_identity::AuthError::Validation("只能选择已启用并发布的助理".into())
+                }
+            })?
     })
     .await?;
     Ok(Json(json!({"policy":policy})))

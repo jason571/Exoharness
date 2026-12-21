@@ -57,6 +57,8 @@ impl Server {
         });
         let router = Router::new()
             .route("/v1/models", get(handle))
+            .route("/v1/audio/voices", get(handle))
+            .route("/v1/audio/speech", post(handle))
             .route("/v1/audio/transcriptions", post(handle))
             .route("/synthesize", post(handle))
             .with_state(state.clone());

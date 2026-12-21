@@ -128,6 +128,12 @@ pub struct InvocationRecord {
     pub result: Option<Value>,
 }
 
+/// Host-authored provenance for a successful, read-only MCP receipt. The
+/// original receipt remains immutable and is readable only within its session.
+pub const RESULT_READER: &str = "read_execution_result";
+pub const READABLE_RESULT: &str = "_host_readable_result";
+pub const RESULT_REFERENCES: &str = "_host_persisted_result_references";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ExecutionEvent {

@@ -6,10 +6,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#080e1b">
   <title>设置 · ExoHarness</title>
   <script src="/assets/portal-theme.js"></script>
   <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/portal.css">
   <script src="/assets/i18n.js"></script>
   <script src="/assets/portal-auth.js" defer></script>
   <script src="/assets/portal-settings.js" defer></script>
@@ -20,11 +21,26 @@
   <main class="portal-settings-shell">
     <section class="portal-settings-intro"><p class="eyebrow">EXOHARNESS</p><h1 id="settings-title">设置</h1><p id="settings-description">了解当前版本与 ExoHarness。</p></section>
     <p id="settings-error" class="login-error hidden" role="alert"></p>
+    <section id="settings-assistants" class="portal-settings-card hidden" data-settings-panel="about" hidden>
+      <h2 id="settings-assistant-title">助理角色</h2>
+      <p id="settings-assistant-hint">切换后仅对新对话生效，已有对话继续使用原助理。</p>
+      <form id="settings-assistant-form">
+        <select id="settings-assistant" aria-labelledby="settings-assistant-title" aria-describedby="settings-assistant-hint"></select>
+        <button type="submit" class="button primary" id="settings-assistant-save" disabled>切换助理</button>
+      </form>
+      <p id="settings-assistant-message" class="portal-form-message hidden" role="status"></p>
+    </section>
     <section class="portal-settings-card" data-settings-panel="about" hidden>
       <h2>版本信息</h2><div class="portal-version-row"><span>ExoHarness</span><strong id="settings-version">正在读取…</strong></div>
     </section>
     <section class="portal-settings-card" data-settings-panel="about" hidden>
       <h2>关于我们</h2><p class="portal-about-copy">ExoHarness 是连接智能助理、模型与工具的通用执行平台。通过对话组织任务，让能力调用、执行进度和生成结果清晰可见。</p>
+      <dl class="portal-contacts">
+        <dt>联系邮箱</dt><dd><a href="mailto:a_flyang@126.com">a_flyang@126.com</a></dd>
+        <dt>微信号</dt><dd>a_flyang</dd>
+        <dt>个人主页</dt><dd><a href="https://www.flyang.art/" target="_blank" rel="noopener noreferrer">www.flyang.art</a></dd>
+        <dt>开源项目</dt><dd><a href="https://github.com/jason571/Exoharness" target="_blank" rel="noopener noreferrer">github.com/jason571/Exoharness</a></dd>
+      </dl>
     </section>
     <section class="portal-settings-card" data-settings-panel="about" hidden>
       <div class="portal-settings-card-heading">

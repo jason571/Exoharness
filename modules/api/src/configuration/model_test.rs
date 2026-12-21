@@ -38,7 +38,12 @@ pub(super) async fn test(
     ))?;
     let cancel = CancellationToken::new();
     let _on_drop = cancel.clone().drop_guard();
-    let output = runtime.test(&name, cancel).await.map_err(error)?;
+    let output = if request.local {
+        runtime.test_local(&name, cancel).await
+    } else {
+        runtime.test(&name, cancel).await
+    }
+    .map_err(error)?;
     serde_json::to_value(output).map(Json).map_err(|_| {
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -130,4 +135,35 @@ fn error(error: ModelError) -> ApiError {
             "模型响应未通过完整性校验，不能视为测试成功",
         ),
     }
+}
+
+pub(super) async fn discover(
+    State(state): State<ConfigurationState>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let input: model_requests::Discovery = model_requests::parse(body)?;
+    if !exoharness_configuration::local_endpoint(&input.base_url) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid_local_endpoint",
+            "请填写服务端本机地址，包含端口并以 /v1 结尾",
+        ));
+    }
+    let runtime = state.runtime.clone().ok_or(ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "model_adapter_not_ready",
+        "模型调用适配器尚未接通",
+    ))?;
+    let mut key = input.api_key.filter(|s| !s.is_empty());
+    if key.is_none()
+        && let Some(provider) = input.provider
+    {
+        let base = input.base_url.clone();
+        key = super::model_writes::work(state, move |s| s.local_key(&provider, &base)).await?;
+    }
+    runtime
+        .discover_local(&input.base_url, key.as_deref(), input.voices)
+        .await
+        .map(Json)
+        .map_err(error)
 }

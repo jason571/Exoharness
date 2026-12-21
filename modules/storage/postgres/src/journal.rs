@@ -31,19 +31,14 @@ fn lock_session_inner(
     identifier(session)?;
     let row = tx
         .query_opt(
-            "SELECT archived FROM execution_sessions WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",
+            "SELECT archived,event_total FROM execution_sessions WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",
             &[&session, &owner],
         )?
         .ok_or(StoreError::NotFound)?;
     if row.get::<_, i64>(0) != 0 && !allow_archived_receipt {
         return Err(StoreError::Conflict);
     }
-    Ok(tx
-        .query_one(
-            "SELECT COALESCE(SUM(last_sequence),0)::bigint FROM execution_runs WHERE session_id=$1",
-            &[&session],
-        )?
-        .get(0))
+    Ok(row.get(1))
 }
 pub(crate) fn append(
     tx: &mut Transaction<'_>,

@@ -97,6 +97,28 @@ impl PostgresStore {
         if !current.state.active() {
             return Err(StoreError::Conflict);
         }
+        if matches!(
+            payload["type"].as_str(),
+            Some("task_progress" | "tool_progress")
+        ) {
+            let progress = if payload["type"] == "tool_progress" {
+                let amount = payload["progress"].as_f64().unwrap_or(0.0);
+                let total = payload["total"].as_f64().filter(|v| *v > 0.0);
+                let percent = total.map(|total| (amount / total * 100.0).clamp(0.0, 99.0));
+                json!({"type":"task_progress","percent":percent,"completed":payload["progress"],"total":payload["total"],"stage":payload["message"]})
+            } else {
+                payload.clone()
+            };
+            tx.execute(
+                "UPDATE execution_external_runs SET progress_json=$2 WHERE run_id=$1
+                 AND ($3 OR starts_with(workflow,'skill:'))",
+                &[
+                    &run,
+                    &encoded(&progress)?,
+                    &(payload["type"] == "task_progress"),
+                ],
+            )?;
+        }
         append(&mut tx, session, run, ExecutionEvent::Chat { payload })?;
         tx.commit()?;
         Ok(())
@@ -118,6 +140,51 @@ impl PostgresStore {
         let mut tx = conn.transaction()?;
         lock_session(&mut tx, owner, session)?;
         let current = read_run(&mut tx, session, run)?;
+        if current.state == RunState::Cancelled
+            && response["artifacts"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+        {
+            // The worker may finish collecting committed outputs after the
+            // cancellation transaction. Retain those files without publishing
+            // a late answer or changing the Run/Turn terminal state.
+            let budget = tx.query_one(
+                "SELECT usage_json FROM execution_run_budgets WHERE run_id=$1",
+                &[&run],
+            )?;
+            let usage: Value = super::codec::parsed(&budget.get::<_, String>(0))?;
+            let partial = json!({"answer":"","partial_result":true,"artifacts":response["artifacts"],
+                "tool_calls":response["tool_calls"],"model":response["model"],"usage":usage});
+            let encoded_partial = encoded(&partial)?;
+            if encoded_partial.len() > 1024 * 1024 {
+                return Err(StoreError::Invalid(
+                    "cancelled output metadata exceeds bound",
+                ));
+            }
+            let existing = tx
+                .query_one(
+                    "SELECT response_json FROM execution_turns WHERE id=$1",
+                    &[&current.turn_id],
+                )?
+                .get::<_, Option<String>>(0);
+            if existing.as_deref() != Some(encoded_partial.as_str()) {
+                tx.execute(
+                    "UPDATE execution_turns SET response_json=$2,updated_at=$3 WHERE id=$1",
+                    &[&current.turn_id, &encoded_partial, &now_ms()?],
+                )?;
+                append(
+                    &mut tx,
+                    session,
+                    run,
+                    ExecutionEvent::Chat {
+                        payload: json!({"type":"cancelled","status":"cancelled",
+                    "message":"运行已停止，已生成的文件已保留","artifacts":partial["artifacts"],"response":partial}),
+                    },
+                )?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
         if current.state != RunState::Running
             && !(error.is_some() && current.state == RunState::Queued)
         {

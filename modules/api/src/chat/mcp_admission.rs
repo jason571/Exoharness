@@ -7,7 +7,18 @@
 use super::{TextDriver, event};
 use exoharness_agent::StopReason;
 use exoharness_storage_postgres::{InvocationAdmission, StoreError};
-use exoharness_tools::ToolRuntime;
+use exoharness_tools::{ToolError,ToolRuntime};
+
+fn admission_error(failure:&mut Option<&'static str>,error:ToolError)->StopReason {
+    match error {
+        ToolError::Authorization => {
+            *failure=Some(crate::chat::MCP_ACCESS_CHANGED);
+            StopReason::InputRejected
+        }
+        ToolError::Storage => StopReason::PersistenceFailed,
+        _=>StopReason::InputRejected,
+    }
+}
 use serde_json::json;
 use std::time::Duration;
 
@@ -21,7 +32,7 @@ pub(super) async fn claim(
     let limit = tools
         .mcp_concurrency(catalog, &driver.owner, capability)
         .await
-        .map_err(|_| StopReason::InputRejected)?;
+        .map_err(|error|admission_error(&mut driver.failure,error))?;
     let mut waiting = false;
     let mut stop = driver.state.stop.clone();
     loop {
@@ -37,9 +48,13 @@ pub(super) async fn claim(
                 driver.run.clone(),
                 driver.state.assistants.clone(),
             );
+            let identity = driver.state.identity.clone();
             let allowed = tokio::task::spawn_blocking(move || {
                 let frozen = store.run(&owner, &session, &run).ok()?.snapshot;
                 assistants.refresh().ok()?;
+                if !crate::chat::run_admission::permitted(identity.as_deref(), &assistants, &owner, &frozen) {
+                    return None;
+                }
                 assistants.detail(&frozen.assistant_id).filter(|profile| {
                     profile["enabled"] == true
                         && profile["active_revision"].as_u64() == Some(frozen.assistant_revision)
@@ -58,7 +73,7 @@ pub(super) async fn claim(
                     capability,
                 )
                 .await
-                .map_err(|_| StopReason::InputRejected)?;
+                .map_err(|error|admission_error(&mut driver.failure,error))?;
         }
         let store = driver.state.store.clone();
         let (owner, session, run, id) = (

@@ -56,3 +56,57 @@ fn oversized_history_is_omitted_not_sliced_and_newest_prompt_is_exact() {
     assert_eq!(request.messages.len(), 2);
     assert!(matches!(&request.messages[1],Message::User{text} if text=="{\"must_remain\":true}"));
 }
+
+#[test]
+fn followup_retains_latest_public_file_handle_without_urls_or_internal_artifacts() {
+    let id = format!("artifact-{}", "a".repeat(64));
+    let hidden = format!("artifact-{}", "b".repeat(64));
+    let file = json!({"id":id,"filename":"report.docx","content_type":"application/octet-stream","url":"private-link","relative_path":"private-path"});
+    for answer in ["done".to_string(), "oversize".repeat(6000)] {
+        let history = json!({"turns":[{"status":"succeeded","prompt":"make a report","answer":answer,"response":{"artifacts":[file,
+            {"id":hidden,"filename":"draft","content_type":"text/plain","artifact_visibility":"internal"},
+            {"id":"mcp-artifact-raw","filename":"remote","content_type":"text/plain"}]}}]});
+        let request = text_request("system", &history, "edit that file", 2048).unwrap();
+        let projected = serde_json::to_string(&request).unwrap();
+        assert!(projected.contains(&id) && projected.contains("report.docx"));
+        for secret in [
+            &hidden,
+            "private-link",
+            "private-path",
+            "mcp-artifact-raw",
+            "oversize",
+        ] {
+            assert!(!projected.contains(secret));
+        }
+        assert!(
+            matches!(request.messages.last(),Some(Message::User{text}) if text=="edit that file")
+        );
+    }
+}
+
+#[test]
+fn a_failed_followup_keeps_previous_audio_handle_and_handoff_contract() {
+    let id = format!("artifact-{}", "c".repeat(64));
+    let history = json!({"turns":[
+        {"status":"succeeded","prompt":"song","answer":"lyrics".repeat(5440),
+            "response":{"artifacts":[{"id":id,"filename":"song.mp3","content_type":"audio/mpeg","url":"private-link"}]}},
+        {"status":"failed","prompt":"make the MV","answer":"bad-url"}
+    ]});
+    let request = text_request("system", &history, "continue", 2048).unwrap();
+    let projected = serde_json::to_string(&request).unwrap();
+    assert!(projected.contains(&id) && projected.contains("*_url"));
+    assert!(projected.contains("unfinished") && projected.contains("song.mp3"));
+    assert!(!projected.contains("private-link") && !projected.contains("bad-url"));
+}
+
+#[test]
+fn repeated_delivery_cards_do_not_evict_other_cross_turn_files() {
+    let make = |c: &str| json!({"id":format!("artifact-{}",c.repeat(64)),"filename":format!("{c}.mp3"),"content_type":"audio/mpeg"});
+    let mut cards = vec![make("a"); 10];
+    cards.push(make("b"));
+    let h = json!({"turns":[{"status":"succeeded","prompt":"audio","answer":"saved","response":{"artifacts":cards}}]});
+    let text =
+        serde_json::to_string(&text_request("system", &h, "use both", 2048).unwrap()).unwrap();
+    assert_eq!(text.matches("a.mp3").count(), 1);
+    assert_eq!(text.matches("b.mp3").count(), 1);
+}

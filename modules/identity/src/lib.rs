@@ -3,6 +3,8 @@
 // Commercial licensing: contact flyangqn@gmail.com.
 
 //! Persistent identity, account grants and verification; no API/Agent dependency.
+mod assistant_choices;
+pub use assistant_choices::AssistantChoices;
 mod attempts;
 pub mod external;
 mod helpers;

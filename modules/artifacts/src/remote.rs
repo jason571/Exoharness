@@ -57,16 +57,27 @@ impl Artifacts {
             .map_err(|_| ArtifactError::Storage)??;
         let client = reqwest::Client::builder()
             .no_proxy()
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(300))
             .build()
             .map_err(|_| ArtifactError::Storage)?;
-        let mut response = client
-            .get(input.url)
-            .send()
-            .await
-            .map_err(|_| ArtifactError::Storage)?;
+        // Only retry a read before streaming begins. Never replay a generating
+        // call, an access denial, a rate limit, or an integrity failure.
+        let first = client.get(input.url).send().await;
+        let transient = match &first {
+            Ok(r) => matches!(r.status().as_u16(), 502..=504)
+                && !r.headers().contains_key(reqwest::header::RETRY_AFTER),
+            Err(e) => e.is_connect(),
+        };
+        let mut response = if transient {
+            drop(first);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            client.get(input.url).send().await
+        } else {
+            first
+        }.map_err(|_| ArtifactError::Storage)?;
         if response.status() != reqwest::StatusCode::OK
             || response
                 .content_length()

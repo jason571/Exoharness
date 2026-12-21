@@ -14,6 +14,10 @@ pub(super) fn compact_selected_descriptions(items: &mut [ContextItem], entries: 
         .unwrap_or(0);
     let mut loaded = BTreeSet::new();
     let mut retired = BTreeSet::new();
+    let mut pending = std::collections::BTreeMap::new();
+    // Keep at most one page worth of unresolved, explicitly scoped tools.
+    // An activation in another service does not consume these lookups.
+    let mut remembered = BTreeSet::new();
     let mut selection_completed = false;
     let read_skills: BTreeSet<_> = items
         .iter()
@@ -48,8 +52,8 @@ pub(super) fn compact_selected_descriptions(items: &mut [ContextItem], entries: 
         let JournalEntry::ToolExchange {
             invocation_id,
             tool,
+            arguments,
             result,
-            ..
         } = entry
         else {
             continue;
@@ -71,7 +75,30 @@ pub(super) fn compact_selected_descriptions(items: &mut [ContextItem], entries: 
             }
         } else if tool == "search_capabilities" && selection_completed && result["items"].is_array()
         {
-            retired.insert(invocation_id.as_str());
+            let id = invocation_id.as_str();
+            retired.insert(id);
+            if arguments["kind"] == "tool"
+                && let Some(scope) = arguments["capability_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                && let Some(items) = result["items"].as_array()
+                && !items
+                    .iter()
+                    .any(|v| v["name"].as_str().is_some_and(|n| loaded.contains(n)))
+            {
+                for item in items {
+                    if remembered.len() >= 12 {
+                        break;
+                    }
+                    if item["kind"] == "tool"
+                        && item["capability_id"] == scope
+                        && let Some(name) = item["name"].as_str().filter(|s| !s.is_empty())
+                        && remembered.insert(name)
+                    {
+                        pending.entry(id).or_insert_with(Vec::new).push(name);
+                    }
+                }
+            }
         }
     }
     for item in items {
@@ -108,6 +135,12 @@ pub(super) fn compact_selected_descriptions(items: &mut [ContextItem], entries: 
             *result = json!({"items":selected,"catalog_selection_retired":true,
                 "catalog_retrieval":{"tool":"search_capabilities","arguments":{"query":"","kind":"capability"}},
                 "note":"Historical discovery was consumed by a later successful tool selection. Full pages remain in the journal. Search by capability_id or exact names if more tools are needed; selected live schemas remain authoritative."});
+            if let Some(names) = pending.get(invocation_id.as_str()) {
+                result["discovered_names"] = json!(names);
+                result["note"] = json!(
+                    "Previously discovered names are not active schemas. Activate needed names directly. Use mode=add to retain current tools. No repeat search is required."
+                );
+            }
             continue;
         }
         let Some(values) = result["items"].as_array_mut() else {
@@ -117,14 +150,7 @@ pub(super) fn compact_selected_descriptions(items: &mut [ContextItem], entries: 
             // Names, revisions, pagination and unread Skill summaries remain.
             // The active tool's description and complete schema are supplied
             // by the catalog; no substring is cut from a native JSON value.
-            if retired.contains(invocation_id.as_str())
-                && value["kind"] == "tool"
-                && let Some(object) = value.as_object_mut()
-            {
-                object.remove("description");
-            } else {
-                summarize(value, &read_skills);
-            }
+            summarize(value, &read_skills);
         }
         if let Some(skills) = result["related_skills"].as_array_mut() {
             for skill in skills {

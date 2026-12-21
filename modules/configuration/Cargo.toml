@@ -10,6 +10,7 @@ license.workspace = true
 exoharness-contracts.workspace = true
 exoharness-core.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 http.workspace = true

@@ -19,40 +19,54 @@ pub struct SpeechModel {
 }
 impl ModelRuntime {
     pub fn speech_models(&self) -> Result<Vec<SpeechModel>> {
-        let catalog = self
+        let (catalog, revision) = self
             .models
-            .refresh()
+            .versioned_catalog()
             .map_err(|_| ModelError::new(ErrorKind::Configuration))?;
-        let mut result = Vec::new();
-        for model in catalog["models"]
+        Ok(Self::speech_models_from_catalog(&catalog, revision))
+    }
+
+    /// Project only metadata from one validated configuration snapshot.
+    /// Every invocation still resolves an enabled binding and checks its revision.
+    pub fn speech_models_from_catalog(
+        catalog: &serde_json::Value,
+        revision: u64,
+    ) -> Vec<SpeechModel> {
+        let providers = catalog["providers"]
             .as_array()
-            .ok_or_else(|| ModelError::new(ErrorKind::Configuration))?
-        {
-            let Some(name) = model["name"].as_str() else {
-                continue;
-            };
-            let Ok(binding) = self.models.bind_enabled(name) else {
-                continue;
-            };
-            let kind = binding.model["model_type"].as_str().unwrap_or("llm");
-            if !matches!(
-                (kind, binding.provider["api"].as_str()),
-                ("tts", Some("volcengine_tts_sse")) | ("asr", Some("openai_transcription"))
-            ) {
-                continue;
-            }
-            result.push(SpeechModel {
-                name: name.into(),
-                kind: kind.into(),
-                revision: binding.revision,
-                is_default: catalog["default_models"][kind] == name,
-                audio_extension: binding.model["tts"]["audio_format"]
-                    .as_str()
-                    .unwrap_or("mp3")
-                    .into(),
-            });
-        }
-        Ok(result)
+            .into_iter()
+            .flatten()
+            .filter(|p| p["enabled"] == true)
+            .filter_map(|p| Some((p["name"].as_str()?, p["api"].as_str()?)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        catalog["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["enabled"] == true)
+            .filter_map(|model| {
+                let name = model["name"].as_str()?;
+                let kind = model["model_type"].as_str()?;
+                let api = *providers.get(model["provider"].as_str()?)?;
+                if !matches!(
+                    (kind, api),
+                    ("tts", "volcengine_tts_sse" | "openai_speech")
+                        | ("asr", "openai_transcription")
+                ) {
+                    return None;
+                }
+                Some(SpeechModel {
+                    name: name.into(),
+                    kind: kind.into(),
+                    revision,
+                    is_default: catalog["default_models"][kind] == name,
+                    audio_extension: model["tts"]["audio_format"]
+                        .as_str()
+                        .unwrap_or("mp3")
+                        .into(),
+                })
+            })
+            .collect()
     }
     pub async fn synthesize(
         &self,

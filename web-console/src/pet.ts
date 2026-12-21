@@ -2,25 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Commercial licensing: contact flyangqn@gmail.com.
 
-import girlMint from "./pets/girl-mint.png";
-import girlEmber from "./pets/girl-ember.png";
-import girlNight from "./pets/girl-night.png";
-import girlTide from "./pets/girl-tide.png";
-import girlChip from "./pets/girl-chip.png";
-import girlCotton from "./pets/girl-cotton.png";
-import girlMintPoses from "./pets/girl-mint-poses.png";
-import girlEmberPoses from "./pets/girl-ember-poses.png";
-import girlNightPoses from "./pets/girl-night-poses.png";
-import girlTidePoses from "./pets/girl-tide-poses.png";
-import girlChipPoses from "./pets/girl-chip-poses.png";
-import girlCottonPoses from "./pets/girl-cotton-poses.png";
-import girlMintGen from "./pets/girl-mint-gen.png";
-import girlEmberGen from "./pets/girl-ember-gen.png";
-import girlNightGen from "./pets/girl-night-gen.png";
-import girlTideGen from "./pets/girl-tide-gen.png";
-import girlChipGen from "./pets/girl-chip-gen.png";
-import girlCottonGen from "./pets/girl-cotton-gen.png";
-
 export type ChatPetLifecycle = "idle" | "generating" | "running" | "waiting" | "review" | "failed";
 
 type PetTrack =
@@ -304,31 +285,8 @@ const atlasCache = new Map<PetKind, string>();
 const idleCache = new Map<PetKind, string>();
 const girlSprites = new Map<PetKind, GirlArt>();
 const gallerySprites: HTMLElement[] = [];
-const GIRL_WAVE_SOURCES: Partial<Record<PetKind, string>> = {
-  mint: girlMint,
-  ember: girlEmber,
-  night: girlNight,
-  tide: girlTide,
-  chip: girlChip,
-  cotton: girlCotton,
-};
-const GIRL_POSE_SOURCES: Partial<Record<PetKind, string>> = {
-  mint: girlMintPoses,
-  ember: girlEmberPoses,
-  night: girlNightPoses,
-  tide: girlTidePoses,
-  chip: girlChipPoses,
-  cotton: girlCottonPoses,
-};
-const GIRL_GEN_SOURCES: Partial<Record<PetKind, string>> = {
-  mint: girlMintGen,
-  ember: girlEmberGen,
-  night: girlNightGen,
-  tide: girlTideGen,
-  chip: girlChipGen,
-  cotton: girlCottonGen,
-};
-let girlSpritesReady: Promise<void> | null = null;
+const pendingArt = new Map<PetKind, Promise<void>>();
+const idlePortraits = new Map<PetKind, HTMLCanvasElement>();
 
 let root: HTMLElement | null = null;
 let sprite: HTMLElement | null = null;
@@ -566,6 +524,7 @@ function drawBunnyEars(ctx: CanvasRenderingContext2D, pal: PetPalette, ink: stri
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
+    image.fetchPriority = "low";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("无法加载宠物立绘"));
     image.src = src;
@@ -713,32 +672,58 @@ function extractGirlPoses(image: HTMLImageElement): HTMLCanvasElement[] {
   return poses;
 }
 
-function ensureGirlSprites(): Promise<void> {
-  if (!girlSpritesReady) {
-    girlSpritesReady = Promise.all(Object.keys(GIRL_WAVE_SOURCES).map(async (id) => {
-      const kind = id as PetKind;
-      const waveSrc = GIRL_WAVE_SOURCES[kind];
-      const poseSrc = GIRL_POSE_SOURCES[kind];
-      const genSrc = GIRL_GEN_SOURCES[kind];
-      if (!waveSrc) return;
-      const wave = prepareGirlSprite(await loadImage(waveSrc));
-      const poses = poseSrc ? extractGirlPoses(await loadImage(poseSrc)) : [];
-      const gen = genSrc ? prepareGirlSprite(await loadImage(genSrc)) : wave;
-      girlSprites.set(kind, {
-        idle: poses[0] ?? wave,
-        work: poses[1] ?? wave,
-        wait: poses[2] ?? wave,
-        review: poses[3] ?? wave,
-        fail: poses[4] ?? wave,
-        wave,
-        gen,
-      });
-    })).then(() => {
-      atlasCache.clear();
-      idleCache.clear();
+// Only the selected character needs the complete animation set.
+function ensureArt(species: PetSpecies): Promise<void> {
+  const kind = species.id;
+  if (species.style !== "girl" || girlSprites.has(kind)) return Promise.resolve();
+  const pending = pendingArt.get(kind);
+  if (pending) return pending;
+  const art = Promise.all(["", "-poses", "-gen"].map(suffix =>
+    loadImage(`/assets/girl-${kind}${suffix}.jpg`)
+  )).then(([portrait, sheet, generating]) => {
+    const wave = prepareGirlSprite(portrait);
+    const poses = extractGirlPoses(sheet);
+    girlSprites.set(kind, {
+      idle: poses[0] ?? wave, work: poses[1] ?? wave, wait: poses[2] ?? wave,
+      review: poses[3] ?? wave, fail: poses[4] ?? wave, wave,
+      gen: prepareGirlSprite(generating),
     });
+  }).finally(() => pendingArt.delete(kind));
+  pendingArt.set(kind, art);
+  return art;
+}
+
+async function renderActivePet(): Promise<void> {
+  const target = sprite;
+  const species = currentPet();
+  if (!target) return;
+  try {
+    await ensureArt(species);
+    if (sprite === target && currentKind === species.id) {
+      target.style.backgroundImage = `url("${buildAtlas(species)}")`;
+    }
+  } catch {
+    // A missing illustration must not block chat or change the saved selection.
+    if (sprite === target && currentKind === species.id) {
+      target.style.backgroundImage = `url("${buildAtlas(PETS[0])}")`;
+    }
   }
-  return girlSpritesReady;
+}
+
+async function renderGalleryCard(figure: HTMLElement): Promise<void> {
+  const species = petById(figure.dataset.kind);
+  if (species.style === "girl" && !idlePortraits.has(species.id)) {
+    try {
+      const sheet = await loadImage(`/assets/girl-${species.id}-poses.jpg`);
+      if (!figure.isConnected) return;
+      const idle = extractGirlPoses(sheet)[0];
+      if (!idle) return;
+      idlePortraits.set(species.id, idle);
+    } catch {
+      return;
+    }
+  }
+  figure.style.backgroundImage = `url("${buildIdleSheet(species)}")`;
 }
 
 function drawGirl(ctx: CanvasRenderingContext2D, poseState: Pose, species: PetSpecies): void {
@@ -748,7 +733,7 @@ function drawGirl(ctx: CanvasRenderingContext2D, poseState: Pose, species: PetSp
   ctx.ellipse(0, 86 - poseState.dy * 0.12, 38, 8, 0, 0, Math.PI * 2);
   ctx.fill();
   const artSet = girlSprites.get(species.id);
-  const art = artSet?.[poseState.girl] ?? artSet?.wave;
+  const art = artSet?.[poseState.girl] ?? artSet?.wave ?? idlePortraits.get(species.id);
   if (!art) {
     ctx.restore();
     return;
@@ -1166,6 +1151,7 @@ function restorePosition(): void {
     const saved = JSON.parse(window.localStorage.getItem(POSITION_KEY) || "null") as { left?: number; top?: number } | null;
     if (!saved || typeof saved.left !== "number" || typeof saved.top !== "number") return;
     customPosition = true;
+    root.classList.add("is-positioned");
     const next = clampPosition(saved.left, saved.top);
     root.style.left = `${next.left}px`;
     root.style.top = `${next.top}px`;
@@ -1203,7 +1189,7 @@ function selectPet(kind: PetKind): void {
   const species = petById(kind);
   currentKind = species.id;
   window.localStorage.setItem(KIND_KEY, species.id);
-  if (sprite) sprite.style.backgroundImage = `url("${buildAtlas(species)}")`;
+  void renderActivePet();
   root?.style.setProperty("--pet-accent", species.palette.glow);
   for (const spriteEl of gallerySprites) {
     const selected = spriteEl.dataset.kind === currentKind;
@@ -1252,6 +1238,7 @@ function bindInteraction(): void {
     moved = true;
     dragging = true;
     customPosition = true;
+    root.classList.add("is-positioned");
     root.classList.add("is-dragging");
     overlay = dx < 0 ? "running-left" : "running-right";
     frameIndex = 0;
@@ -1391,13 +1378,17 @@ export interface ChatStreamEventLike {
 }
 
 export function mountChatPetGallery(host: HTMLElement): void {
-  void ensureGirlSprites().then(() => {
-    if (!host.isConnected) return;
-    if (galleryTimer) window.clearInterval(galleryTimer);
-    host.replaceChildren();
-    host.classList.add("chat-pet-gallery");
-    gallerySprites.length = 0;
-    currentKind = restoreKind();
+  if (!host.isConnected || host.childElementCount) return;
+  host.classList.add("chat-pet-gallery");
+  gallerySprites.length = 0;
+  currentKind = restoreKind();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      void renderGalleryCard(entry.target as HTMLElement);
+    }
+  });
   for (const group of petGroups()) {
     const section = document.createElement("section");
     section.className = `chat-pet-gallery-group is-${group.style}`;
@@ -1413,7 +1404,7 @@ export function mountChatPetGallery(host: HTMLElement): void {
       card.classList.toggle("is-selected", species.id === currentKind);
       const figure = document.createElement("span");
       figure.className = "chat-pet-card-sprite";
-      figure.style.backgroundImage = `url("${buildIdleSheet(species)}")`;
+      observer.observe(figure);
       const name = document.createElement("strong");
       name.textContent = species.name;
       const hint = document.createElement("small");
@@ -1429,6 +1420,7 @@ export function mountChatPetGallery(host: HTMLElement): void {
   }
   galleryTimer = window.setInterval(() => {
     if (!host.isConnected) {
+      observer.disconnect();
       window.clearInterval(galleryTimer);
       galleryTimer = 0;
       return;
@@ -1439,7 +1431,6 @@ export function mountChatPetGallery(host: HTMLElement): void {
       spriteEl.style.setProperty("--pet-frame", String(galleryFrame));
     }
   }, 160);
-  });
 }
 
 /** Remove the live chat pet and stop its timers/animation before remounting. */
@@ -1494,10 +1485,7 @@ export function mountChatPet(): void {
   restorePosition();
   bindInteraction();
   applyFrame();
-  void ensureGirlSprites().then(() => {
-    if (!sprite) return;
-    sprite.style.backgroundImage = `url("${buildAtlas(currentPet())}")`;
-  });
+  void renderActivePet();
   raf = window.requestAnimationFrame(tick);
   scheduleIdleJump();
   onMotionChange = (event) => {

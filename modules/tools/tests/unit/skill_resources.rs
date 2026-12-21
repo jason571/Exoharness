@@ -97,3 +97,93 @@ fn empty_and_excessive_queries_are_rejected() {
     assert!(select(&files, " ").is_err());
     assert!(select(&files, &"字".repeat(2001)).is_err());
 }
+
+#[test]
+fn semantic_margin_budget_and_dependency_gates() {
+    let files = package(&[("中转", "routing", ""), ("结算", "billing", "")]);
+    let mut scores = BTreeMap::from([("r0".into(), 0.83), ("r1".into(), 0.82)]);
+    assert_eq!(
+        rank(&files, "unknown", Some(&scores), &BTreeSet::new()).unwrap()["resources"],
+        json!([])
+    );
+    scores.insert("r1".into(), 0.64);
+    assert_eq!(
+        rank(&files, "unknown", Some(&scores), &BTreeSet::new()).unwrap()["resources"][0]["id"],
+        "r0"
+    );
+    assert_eq!(
+        rank(
+            &files,
+            "中转",
+            Some(&scores),
+            &BTreeSet::from(["r0".into()])
+        )
+        .unwrap()["resources"],
+        json!([])
+    );
+    let large = package(&[("中转", &"试".repeat(1501), "")]);
+    assert_eq!(
+        rank(&large, "中转", Some(&scores), &BTreeSet::new()).unwrap()["resources"],
+        json!([])
+    );
+    let item = json!({"steps":[{"tool":"send"}]});
+    let mut catalog = BTreeMap::new();
+    assert!(!eligible(&item, &Value::Null, &catalog));
+    let name = "mcp:123";
+    catalog.insert(
+        "send".into(),
+        crate::Binding {
+            raw_name: "send".into(),
+            capability: name.into(),
+            revision: 3,
+            tool: exoharness_contracts::model::Tool {
+                name: "send".into(),
+                description: String::new(),
+                input_schema: json!({}),
+            },
+        },
+    );
+    let mut pin = json!({"send":{"revision":3,"capability_sha256":format!("{:x}",Sha256::digest(serde_json::to_vec(name).unwrap()))}});
+    assert!(eligible(&item, &pin, &catalog));
+    pin["send"]["revision"] = json!(4);
+    assert!(!eligible(&item, &pin, &catalog));
+}
+#[test]
+#[ignore = "requires local BGE-Large 1024 and ONNX"]
+fn real_semantic_ranking() {
+    use exoharness_model_runtime::embedding::HistoryEncoder;
+    use std::path::Path;
+    let dir = std::env::var("EXOHARNESS_HISTORY_MODEL").unwrap();
+    let lib = std::env::var("EXOHARNESS_HISTORY_ORT").unwrap();
+    let encoder = HistoryEncoder::load(Path::new(&dir), Path::new(&lib)).unwrap();
+    assert_eq!(encoder.dimensions, 1024);
+    let files = package(&[("折线图", "chart", ""), ("配乐", "audio", "")]);
+    let docs = [
+        "折线图 根据各国历年国内生产总值数据绘制趋势图",
+        "配乐 将上传的歌曲与视频合成并同步声音和画面",
+    ]
+    .map(|s| encoder.embed(s).unwrap());
+    for (query, expected) in [
+        ("绘制美国近几年国内生产总值的变化趋势图", Some("r0")),
+        ("请把上传的歌曲和视频合成，保持音画同步", Some("r1")),
+        ("讲解小学生乘法口诀", None),
+    ] {
+        let q = encoder.embed(query).unwrap();
+        let scores = docs
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                (
+                    format!("r{i}"),
+                    v.iter().zip(&q).map(|(x, y)| x * y).sum::<f32>() as f64,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        eprintln!("{scores:?}");
+        assert_eq!(
+            rank(&files, query, Some(&scores), &BTreeSet::new()).unwrap()["resources"][0]["id"]
+                .as_str(),
+            expected
+        );
+    }
+}

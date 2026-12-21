@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+regex = "1"
 serde.workspace = true
 exoharness-contracts.workspace = true
 exoharness-core.workspace = true

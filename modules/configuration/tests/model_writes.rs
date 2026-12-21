@@ -186,3 +186,90 @@ fn two_service_instances_merge_from_persisted_current_revision_without_losing_ch
     reopened.set_default("second", None).unwrap();
     assert_eq!(reopened.revision(), before);
 }
+
+#[test]
+fn local_keys_and_defaults_are_bound_to_their_endpoint_and_kind() {
+    let root = Fixture::new();
+    let models = Models::initialize(&root.0).unwrap();
+    let url = "http://127.0.0.1:8820/v1";
+    for (kind, api) in [
+        ("llm", "openai_compatible"),
+        ("tts", "openai_speech"),
+        ("asr", "openai_transcription"),
+    ] {
+        let mut p = json!({"name":kind,"model_type":kind,"api":api,"base_url":url});
+        for suffix in ["1", "2"] {
+            let mut m = json!({"name":format!("{kind}{suffix}"),"provider":kind,"model_type":kind,"enabled":suffix=="1","model_id":"model","display_name":"Test","max_tokens":128});
+            if kind == "tts" {
+                m["tts"] = json!({"speaker":"0","audio_format":"mp3","profile_id":"test"})
+            }
+            if kind == "asr" {
+                m["max_recording_seconds"] = json!(30)
+            }
+            models
+                .save_configuration(
+                    p.clone(),
+                    m.clone(),
+                    (suffix == "2").then_some("local-test"),
+                    None,
+                )
+                .unwrap();
+            if suffix == "1" {
+                assert_eq!(models.local_key(kind, url).unwrap(), None)
+            }
+        }
+        assert_eq!(
+            models.local_key(kind, url).unwrap().as_deref(),
+            Some("local-test")
+        );
+        for bad in [
+            "http://localhost:8820/v1",
+            "http://127.0.0.1:8821/v1",
+            "https://example.com/v1",
+            "http://127.0.0.1:8820/admin",
+            "http://u@127.0.0.1:8820/v1",
+        ] {
+            assert!(models.local_key(kind, bad).is_err());
+            p["base_url"] = json!(bad);
+            assert!(models.save_provider(p.clone(), None).is_err());
+        }
+    }
+    let mut expected = json!({"llm":"llm1","asr":"asr1","tts":"tts1"});
+    assert_eq!(models.catalog()["default_models"], expected);
+    for kind in ["asr", "tts", "llm"] {
+        let rev = models.revision();
+        let name = format!("{kind}2");
+        models.set_default(&name, Some(rev)).unwrap();
+        assert!(models.set_default("llm1", Some(rev)).is_err());
+        expected[kind] = json!(name);
+        assert_eq!(
+            Models::open(&root.0).unwrap().catalog()["default_models"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn reasoning_levels_only_apply_to_openai_compatible_llms() {
+    let root = Fixture::new();
+    let models = Models::initialize(&root.0).unwrap();
+    for (kind, api, level) in [
+        ("llm", "openai_compatible", "unknown"),
+        ("llm", "anthropic", "high"),
+        ("tts", "openai_speech", "medium"),
+        ("asr", "openai_transcription", "low"),
+    ] {
+        let p = json!({"name":"p","model_type":kind,"api":api,"base_url":"https://example.org/v1"});
+        let mut m = json!({"name":"m","model_type":kind,"provider":"p","display_name":"Model","model_id":"id","thinking":level});
+        if kind == "tts" {
+            m["tts"] = json!({"profile_id":"voice","speaker":"0","audio_format":"wav"});
+        }
+        assert!(matches!(
+            models.save_configuration(p, m, Some("fixture"), None),
+            Err(ConfigurationError::Invalid(
+                "invalid thinking mode for protocol"
+            ))
+        ));
+    }
+    assert_eq!(models.revision(), 0);
+}

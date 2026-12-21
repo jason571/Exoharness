@@ -288,3 +288,94 @@ fn official_score_formats_are_normalized_without_guessing() {
         assert!(exoharness_benchmark::gdpevo::normalize_score(&invalid).is_err());
     }
 }
+
+#[test]
+fn conversation_suite_rejects_superseded_answers() {
+    let suite = scenarios::suite("conversation", None).unwrap();
+    let tasks = suite.value()["tasks"].as_array().unwrap();
+    for (task, len) in tasks.iter().zip([3, 5, 8]) {
+        assert_eq!(task["turns"].as_array().unwrap().len(), len);
+        let answer = task["checks"][0]["fields"].to_string();
+        assert_eq!(
+            verifiers::verify(task, &json!({"state":"succeeded","text":answer}))["delivered"],
+            true
+        );
+    }
+    assert_eq!(
+        verifiers::verify(
+            &tasks[2],
+            &json!({"state":"succeeded","text":r#"{"code":"M2","pages":16,"color":"蓝色"}"#})
+        )["delivered"],
+        false
+    );
+}
+
+#[test]
+fn song_then_mv_requires_two_deliveries_in_order_without_regenerating_music() {
+    let suite = scenarios::suite("delivery-chains", None).unwrap();
+    let task = suite
+        .tasks()
+        .iter()
+        .find(|t| t["id"] == "regression_song_to_mv")
+        .unwrap();
+    assert_eq!(task["turns"].as_array().unwrap().len(), 2);
+    assert!(task.get("attachments").is_none());
+    let mut result = json!({"state":"succeeded","turn_states":["succeeded","succeeded"],
+        "tool_names":["mcp_generate_music_v1","mcp_render_validated_music_video_v1"],
+        "artifacts":[{"turn":1,"extension":".mp3","nonempty":true,"audio":true,"sha256":"a".repeat(64)},
+            {"turn":2,"extension":".mp4","nonempty":true,"audio":true,"video":true,"audio_match":{"matched":true,"source_turn":1,"source_sha256":"a".repeat(64)}}]});
+    assert_eq!(verifiers::verify(task, &result)["delivered"], true);
+    for (path, bad) in [
+        ("/artifacts/1/turn", json!(1)),
+        ("/artifacts/1/audio_match/matched", json!(false)),
+        ("/artifacts/0/sha256", json!("b".repeat(64))),
+        ("/artifacts/1/audio", json!(false)),
+        ("/turn_states/0", json!("failed")),
+        ("/tool_names/1", json!("mcp_generate_music_v1")),
+    ] {
+        let saved = result.pointer(path).unwrap().clone();
+        *result.pointer_mut(path).unwrap() = bad;
+        assert_eq!(verifiers::verify(task, &result)["delivered"], false);
+        *result.pointer_mut(path).unwrap() = saved;
+    }
+    let mut invalid = suite.value().clone();
+    invalid["tasks"][2]["checks"][0]["turn"] = json!(3);
+    assert!(Suite::parse(invalid).is_err());
+}
+
+#[test]
+fn presentation_needs_complete_usage_relevant_content_and_bounded_discovery() {
+    let suite = scenarios::suite("presentation-cost", None).unwrap();
+    let task = suite.tasks().iter().find(|t| t["id"] == "atlas").unwrap();
+    let good = json!({"state":"succeeded","tokens":48215,
+        "usage":{"total_tokens":48215,"input_tokens":45889,"output_tokens":2326,
+            "model_requests":5,"unknown_model_calls":0},
+        "tool_names":["search_capabilities","read_skill","mcp_tavily_search","mcp_tavily_extract","sandbox_run"],
+        "artifacts":[{"extension":".pptx","nonempty":true,"text":"Apache Atlas 类型 分类 血缘"}]});
+    assert_eq!(verifiers::verify(task, &good)["delivered"], true);
+    for (path, bad) in [
+        ("/usage/model_requests", json!(8)),
+        ("/usage/unknown_model_calls", json!(1)),
+        ("/usage/input_tokens", Value::Null),
+        ("/usage/total_tokens", json!(1)),
+        ("/tokens", Value::Null),
+        ("/tool_names/1", json!("search_capabilities")),
+        ("/artifacts/0/text", json!("Atlas")),
+    ] {
+        let mut outcome = good.clone();
+        *outcome.pointer_mut(path).unwrap() = bad;
+        assert_eq!(
+            verifiers::verify(task, &outcome)["delivered"],
+            false,
+            "{path}"
+        );
+    }
+    let mut costly = good;
+    costly["tokens"] = json!(83889);
+    costly["usage"]["total_tokens"] = json!(83889);
+    costly["usage"]["input_tokens"] = json!(81563);
+    assert_eq!(verifiers::verify(task, &costly)["delivered"], false);
+    let mut invalid = suite.value().clone();
+    invalid["tasks"][0]["checks"][1]["max_tokens"] = json!(0);
+    assert!(Suite::parse(invalid).is_err());
+}

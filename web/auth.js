@@ -9,13 +9,14 @@
   const MANAGEMENT_NAVIGATION = [
     ["/overview", "运行总览", true],
     ["/services", "技能中心", false],
-    ["/imports", "技能导入", false],
-    ["/models", "模型配置", false],
+    ["/imports", "技能导入", true],
+    ["/models", "模型配置", true],
     ["/agents", "智能助理", true],
     ["/external-applications", "外部应用", true],
     ["/knowledge", "资料管理", true],
+    ["/evolution", "自我进化", true],
     ["/trace", "运行追踪", true],
-    ["/audit", "操作记录", false],
+    ["/audit", "操作记录", true],
     ["/users", "用户管理", true],
   ];
   const NAV_ICONS = {
@@ -26,6 +27,7 @@
     "/models": '<path d="M4 7h16M4 17h16M9 4v6m6 4v6"/>',
     "/agents": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/>',
     "/knowledge": '<path d="M4 5.5C7 4 10 4 12 5.5c2-1.5 5-1.5 8 0V20c-3-1.5-6-1.5-8 0-2-1.5-5-1.5-8 0z"/><path d="M12 5.5V20"/>',
+    "/evolution": '<path d="M12 21v-9C12 6 16 3 22 3c0 6-3 10-10 10M12 17C5 17 2 14 2 8c6 0 10 3 10 9Z"/>',
     "/trace": '<circle cx="5" cy="5" r="2"/><circle cx="19" cy="7" r="2"/><circle cx="12" cy="19" r="2"/><path d="m7 6 10 1M6 7l5 10m7-8-5 8"/>',
     "/audit": '<path d="M8 3h8v4H8zM8 5H5v16h14V5h-3M8 12h8M8 16h5"/>',
     "/users": '<circle cx="9" cy="8" r="3"/><path d="M2 20c0-4 3-7 7-7s7 3 7 7M17 5a3 3 0 0 1 0 6m1 3c2 1 4 3 4 6"/>',
@@ -73,7 +75,7 @@
           const subtitle = brand.querySelector("small");
           if (subtitle) subtitle.textContent = "管理控制台";
         }
-        const currentPath = location.pathname === "/" ? "/services" : location.pathname === "/external-conversations" ? "/external-applications" : location.pathname;
+        const currentPath = location.pathname === "/" ? "/overview" : location.pathname === "/external-conversations" ? "/external-applications" : location.pathname;
         const links = MANAGEMENT_NAVIGATION.filter(([, , adminOnly]) => !adminOnly || this.session.role === "admin")
           .map(([path, title, adminOnly]) => {
             const link = document.createElement("a");
@@ -89,6 +91,15 @@
             return link;
           });
         nav.replaceChildren(...links);
+        const groups = this.session.role === "admin"
+          ? [["/overview", "工作空间"], ["/external-applications", "应用与数据"], ["/trace", "监控与管理"]]
+          : [];
+        for (const [href, title] of groups) {
+          const heading = document.createElement("span");
+          heading.className = "nav-section";
+          heading.textContent = title;
+          nav.querySelector(`a[href="${href}"]`)?.before(heading);
+        }
         nav.setAttribute("aria-label", "主导航");
       }
       nav?.querySelectorAll("a[href]").forEach((link) => {
@@ -101,6 +112,7 @@
         wrapper.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>`;
         link.prepend(wrapper);
       });
+      if (nav && this.session.role === "admin") this.installPageSearch(topbar, nav);
       this.installMobileMenu(topbar);
       this.installSidebar(topbar);
       window.ExoManagementTheme?.install(topbar);
@@ -111,12 +123,76 @@
         const label = this.session.role === "admin" ? "管理员" : "只读用户";
         const settings = this.session.role === "admin" ? '<a href="/security">系统设置</a>' : "";
         account.innerHTML = `<span class="auth-role">${label}</span>${settings}<button type="button">退出</button>`;
+        if (settings && location.pathname === "/security") account.querySelector("a").setAttribute("aria-current", "page");
         account.querySelector("button").addEventListener("click", () => this.logout());
         topbar.append(account);
       }
       this.decorateMobileAccount();
       document.querySelectorAll(".local-badge").forEach((node) => node.remove());
-      if (this.session.role === "chat") this.applyReadOnlyUi();
+      if (this.session.role !== "admin") this.applyReadOnlyUi();
+    },
+    installPageSearch(topbar, nav) {
+      const button = document.createElement("button");
+      button.className = "page-search";
+      button.type = "button";
+      button.setAttribute("aria-haspopup", "dialog");
+      button.setAttribute("aria-label", "搜索页面");
+      button.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+      const glass = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>';
+      button.innerHTML = glass + '<span>搜索页面</span><kbd></kbd>';
+      button.querySelector("kbd").textContent = /Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+      topbar.insertBefore(button, nav);
+      const dialog = document.createElement("dialog");
+      dialog.className = "page-finder";
+      dialog.setAttribute("aria-label", "搜索页面");
+      dialog.innerHTML = `<div>${glass}<input type="search" autocomplete="off" autofocus placeholder="搜索页面" aria-label="搜索页面"><button type="button" aria-label="关闭">×</button></div><section></section><p hidden role="status">没有匹配的页面</p>`;
+      const input = dialog.querySelector("input");
+      const list = dialog.querySelector("section");
+      const pages = [...nav.querySelectorAll(":scope > a")].map(link => link.cloneNode(true));
+      const settings = document.createElement("a");
+      settings.href = "/security";
+      settings.innerHTML = `<span class="main-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${NAV_ICONS["/security"]}</svg></span><span>系统设置</span>`;
+      pages.push(settings);
+      list.append(...pages);
+      document.body.append(dialog);
+      const visible = () => pages.filter(link => !link.hidden);
+      const filter = () => {
+        const term = input.value.trim().toLowerCase();
+        for (const link of pages) link.hidden = !(link.textContent + " " + link.pathname).toLowerCase().includes(term);
+        dialog.querySelector("p").hidden = visible().length !== 0;
+        list.scrollTop = 0;
+      };
+      const open = () => {
+        if (document.querySelector("dialog[open]") || document.body.classList.contains("mobile-menu-open")) return;
+        input.value = "";
+        dialog.showModal();
+        filter();
+        input.focus();
+      };
+      button.addEventListener("click", open);
+      dialog.querySelector("button").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
+      input.addEventListener("input", filter);
+      document.addEventListener("exoharness:languagechange", () => { if (dialog.open) filter(); });
+      document.addEventListener("keydown", e => {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          open();
+        }
+      });
+      dialog.addEventListener("keydown", e => {
+        if (e.isComposing) return;
+        const items = visible();
+        if (e.key === "Enter" && e.target === input) {
+          e.preventDefault();
+          items[0]?.click();
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const choices = [input, ...items];
+          const offset = e.key === "ArrowDown" ? 1 : -1;
+          choices[(choices.indexOf(e.target) + offset + choices.length) % choices.length].focus();
+        }
+      });
     },
     installSidebar(topbar) {
       if (!topbar?.classList.contains("management-header") || this.sidebar) return;
@@ -177,7 +253,11 @@
       scrim.setAttribute("aria-label", "关闭菜单");
       document.body.append(scrim);
 
-      const close = () => this.setMobileMenu(false);
+      const close = () => {
+        const wasOpen = document.body.classList.contains("mobile-menu-open");
+        this.setMobileMenu(false);
+        if (wasOpen && window.innerWidth <= MOBILE_MENU_BREAKPOINT) toggle.focus();
+      };
       toggle.addEventListener("click", () => this.setMobileMenu(!document.body.classList.contains("mobile-menu-open")));
       navHeader.querySelector("button").addEventListener("click", close);
       scrim.addEventListener("click", close);
@@ -187,7 +267,7 @@
       });
       window.addEventListener("resize", () => {
         if (window.innerWidth > MOBILE_MENU_BREAKPOINT) close();
-        else if (!document.body.classList.contains("mobile-menu-open")) nav.setAttribute("aria-hidden", "true");
+        else if (!document.body.classList.contains("mobile-menu-open")) close();
       });
 
       this.mobileMenu = { nav, toggle, closeButton: navHeader.querySelector("button"), account };
@@ -200,7 +280,9 @@
       this.mobileMenu.toggle.setAttribute("aria-expanded", String(open));
       this.mobileMenu.toggle.setAttribute("aria-label", open ? "关闭管理菜单" : "打开管理菜单");
       this.mobileMenu.nav.setAttribute("aria-hidden", String(!open && window.innerWidth <= MOBILE_MENU_BREAKPOINT));
+      this.mobileMenu.nav.inert = !open && window.innerWidth <= MOBILE_MENU_BREAKPOINT;
       if (open) this.mobileMenu.closeButton.focus();
+      else if (this.mobileMenu.nav.inert && this.mobileMenu.nav.contains(document.activeElement)) this.mobileMenu.toggle.focus();
     },
     decorateMobileAccount() {
       if (!this.mobileMenu || !this.session.authentication_enabled) return;
@@ -248,4 +330,11 @@
   };
   window.ExoAuth = auth;
   auth.ready = auth.load();
+  auth.ready.catch(() => {
+    const alert = document.createElement("p");
+    alert.className = "management-error";
+    alert.setAttribute("role", "alert");
+    alert.textContent = "无法读取登录会话，请刷新页面重试。";
+    document.querySelector("main")?.prepend(alert);
+  });
 })();

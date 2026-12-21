@@ -4,7 +4,6 @@
 
 use crate::{Catalog, Result, ToolError, ToolRuntime, background, public_name};
 use exoharness_contracts::invocation::InvocationState;
-use exoharness_mcp::{Connection, ConnectionOptions};
 use exoharness_storage_postgres::{PendingMcpTask, RegistryAccess};
 use serde_json::json;
 use std::time::Duration;
@@ -52,13 +51,7 @@ impl ToolRuntime {
                 .await
                 .map_err(|_| ToolError::Storage)?
                 .map_err(|_| ToolError::Authorization)?;
-        let connection = Connection::connect(
-            &record,
-            &permissions,
-            &self.mcp.secrets,
-            ConnectionOptions::default(),
-        )
-        .await
+        let connection = self.mcp.connect(&record,&permissions).await
         .map_err(|_| ToolError::Unknown)?;
         let result = async {
             let tools = connection.tools().await.map_err(|_| ToolError::Unknown)?;
@@ -82,7 +75,7 @@ impl ToolRuntime {
             if observed.id != task.id || observed.poll != task.poll {
                 return Err(ToolError::Unknown);
             }
-            let Some(receipt) = background::confirmed_terminal(value, &task.id) else {
+            let Some(mut receipt) = background::confirmed_terminal(value, &task.id) else {
                 return Ok(false);
             };
             let next = if observed.status == "completed" && receipt["isError"] != true {
@@ -90,6 +83,25 @@ impl ToolRuntime {
             } else {
                 InvocationState::FailedAfterExecution
             };
+            if next == InvocationState::Succeeded {
+                let outputs = self
+                    .deliver_mcp_outputs(
+                        catalog,
+                        &saved.owner,
+                        &saved.session,
+                        &saved.run,
+                        &saved.capability,
+                        &exoharness_model_runtime::CancellationToken::new(),
+                        &receipt,
+                    )
+                    .await;
+                if !outputs.cards.is_empty() {
+                    receipt["_host_delivered_artifacts"] = json!(outputs.cards);
+                }
+                if !outputs.saved.is_empty() {
+                    receipt["_host_saved_artifacts"] = json!(outputs.saved);
+                }
+            }
             let store = self.execution.clone();
             let saved = saved.clone();
             tokio::task::spawn_blocking(move || {

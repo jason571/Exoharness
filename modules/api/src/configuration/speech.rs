@@ -14,21 +14,28 @@ use axum::{
 use exoharness_model_runtime::{CancellationToken, ErrorKind, MAX_AUDIO_BYTES};
 use serde_json::{Value, json};
 
-async fn selection(state: ConfigurationState) -> Result<Option<String>, ApiError> {
+async fn selection(state: ConfigurationState) -> Result<(Option<String>, u64), ApiError> {
     model_writes::work(state, |models| {
-        models.refresh()?;
-        Ok(models
-            .catalog()
+        let catalog = models.refresh()?;
+        let name = catalog
             .pointer("/default_models/asr")
-            .and_then(Value::as_str)
-            .map(str::to_owned))
+            .and_then(Value::as_str);
+        let selected = catalog["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["enabled"] == true && m["name"].as_str() == name);
+        let seconds = selected
+            .and_then(|m| m["max_recording_seconds"].as_u64())
+            .unwrap_or(120);
+        Ok((selected.and(name).map(str::to_owned), seconds))
     })
     .await
 }
 pub(super) async fn configuration(
     State(state): State<ConfigurationState>,
 ) -> Result<Json<Value>, ApiError> {
-    let name = selection(state.clone()).await?;
+    let (name, seconds) = selection(state.clone()).await?;
     let enabled = name.is_some();
     let cancel = CancellationToken::new();
     let _on_drop = cancel.clone().drop_guard();
@@ -37,7 +44,7 @@ pub(super) async fn configuration(
         _ => false,
     };
     Ok(Json(
-        json!({"enabled":enabled,"available":available,"max_recording_seconds":120,"max_audio_bytes":MAX_AUDIO_BYTES,"message":if available {"语音输入可用，点击开始录音"} else if enabled {"语音服务暂不可用，请稍后重试"} else {"尚未配置语音输入，请联系管理员"}}),
+        json!({"enabled":enabled,"available":available,"max_recording_seconds":seconds,"max_audio_bytes":MAX_AUDIO_BYTES,"message":if available {"语音输入可用，点击开始录音"} else if enabled {"语音服务暂不可用，请稍后重试"} else {"尚未配置语音输入，请联系管理员"}}),
     ))
 }
 pub(super) async fn transcribe(
@@ -45,7 +52,7 @@ pub(super) async fn transcribe(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let name = selection(state.clone()).await?.ok_or(ApiError(
+    let name = selection(state.clone()).await?.0.ok_or(ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "speech_not_configured",
         "尚未配置语音输入，请联系管理员",

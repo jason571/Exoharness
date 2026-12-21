@@ -4,6 +4,7 @@
 
 //! Management-only, read-only projections of the existing execution journal.
 mod detail;
+mod diagnosis;
 mod evidence;
 mod lists;
 use crate::{Result, StoreError};

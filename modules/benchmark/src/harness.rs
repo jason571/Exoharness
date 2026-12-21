@@ -119,6 +119,8 @@ impl Management {
         )?;
         let method = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|_| crate::Error::Invalid("Invalid HTTP method".into()))?;
+        let retry_read = method == reqwest::Method::GET
+            || (method == reqwest::Method::POST && path == "/v1/trace/observations");
         let mut request = self
             .client
             .request(method, format!("{base}{path}"))
@@ -132,7 +134,19 @@ impl Management {
         if let Some(body) = payload {
             request = request.json(body);
         }
-        let response = request.send().await?;
+        // No automatic retries of sessions, turns or registry mutations.
+        let replay = retry_read.then(|| request.try_clone()).flatten();
+        let first = request.send().await;
+        let transient = match &first {
+            Ok(r) => matches!(r.status().as_u16(), 502..=504),
+            Err(e) => e.is_connect() || e.is_timeout(),
+        };
+        let response = if let Some(read) = replay.filter(|_| transient) {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            read.send().await?
+        } else {
+            first?
+        };
         if optional && response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(Value::Null);
         }
@@ -195,12 +209,18 @@ impl ManagementPort for Management {
         .await
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Task,
+    Learner,
+}
 #[async_trait]
 pub trait BenchmarkHarness: Send + Sync {
     fn run_ceiling(&self) -> u64;
     fn user_id(&self) -> &str;
     fn portal(&self) -> &str;
     fn management(&self) -> &dyn ManagementPort;
+    async fn portal_identity(&self) -> Result<Value>;
     async fn configuration(&self) -> Result<Value>;
     async fn configuration_fingerprint(&self) -> Result<String> {
         Ok(digest(&self.configuration().await?))
@@ -212,6 +232,17 @@ pub trait BenchmarkHarness: Send + Sync {
         prompts: &[String],
         fingerprint: &str,
         attachments: &[Value],
+    ) -> Result<Value> {
+        self.execute_as(directory, prompts, fingerprint, attachments, Purpose::Task)
+            .await
+    }
+    async fn execute_as(
+        &self,
+        directory: &Path,
+        prompts: &[String],
+        fingerprint: &str,
+        attachments: &[Value],
+        purpose: Purpose,
     ) -> Result<Value>;
 }
 pub struct Harness {
@@ -285,15 +316,27 @@ impl Harness {
                     .contains(&origin(&url.origin().ascii_serialization())?),
             "Artifact origin outside allowlist",
         )?;
+        // Full-length public video downloads can exceed two minutes. Keep
+        // this allowance separate from Run observation and API deadlines.
+        let video = card["filename"]
+            .as_str()
+            .is_some_and(|s| s.to_ascii_lowercase().ends_with(".mp4"));
         let response = self
             .management
             .client
             .get(url)
-            .timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(if video { 480 } else { 120 }))
             .send()
             .await?;
         ensure(response.status().is_success(), "Artifact download failed")?;
         let raw = bounded(response, 128 * 1024 * 1024).await?;
+        let digest = sha256(&raw);
+        if let Some(expected) = card.get("sha256").filter(|v| !v.is_null()) {
+            ensure(
+                text(expected)?.eq_ignore_ascii_case(&digest),
+                "Downloaded artifact digest differs from delivery",
+            )?;
+        }
         let name = Path::new(card["filename"].as_str().unwrap_or("artifact"))
             .file_name()
             .and_then(|p| p.to_str())
@@ -343,7 +386,7 @@ impl Harness {
             None
         };
         let mut value = inspect_artifact(name, &raw, probe)?;
-        value["sha256"] = json!(sha256(&raw));
+        value["sha256"] = json!(digest);
         Ok(Some(value))
     }
 }
@@ -360,6 +403,9 @@ impl BenchmarkHarness for Harness {
     }
     fn management(&self) -> &dyn ManagementPort {
         &self.management
+    }
+    async fn portal_identity(&self) -> Result<Value> {
+        self.portal_api("/v1/evaluation/identity", None).await
     }
     async fn configuration(&self) -> Result<Value> {
         self.management.runtime()?;
@@ -389,18 +435,30 @@ impl BenchmarkHarness for Harness {
         value["runtime_version"] = self.management.auth["runtime_version"].clone();
         Ok(digest(&value))
     }
-    async fn execute(
+    async fn execute_as(
         &self,
         directory: &Path,
         prompts: &[String],
         fingerprint: &str,
         attachments: &[Value],
+        purpose: Purpose,
     ) -> Result<Value> {
+        let mode = match purpose {
+            Purpose::Task => "isolated",
+            Purpose::Learner => {
+                ensure(
+                    prompts.len() == 1 && attachments.is_empty(),
+                    "Learner requires one isolated text turn",
+                )?;
+                "text_only"
+            }
+        };
         evidence::private_dir(directory)?;
         let _lock = evidence::Exclusive::acquire(directory)?;
         let statepath = directory.join("execution.json");
         let resultpath = directory.join("outcome.json");
-        let input = digest(&json!({"prompts":prompts,"attachments":attachments}));
+        let input =
+            digest(&json!({"prompts":prompts,"attachments":attachments,"evaluation_mode":mode}));
         let mut state = if statepath.exists() {
             evidence::read(&statepath)?
         } else {
@@ -453,6 +511,9 @@ impl BenchmarkHarness for Harness {
             Vec::new(),
             Vec::new(),
         );
+        let mut turn_usage = Vec::new();
+        let mut first_action: Option<usize> = None;
+        let mut unresolved = false;
         let mut answer = String::new();
         for (index, prompt) in prompts.iter().enumerate() {
             if list(&state["turns"])?.len() <= index {
@@ -461,7 +522,7 @@ impl BenchmarkHarness for Harness {
                     .expect("turns")
                     .push(json!({"intent":true,"prompt_sha256":digest(&json!(prompt))}));
                 evidence::write(&statepath, &state)?;
-                let mut payload = json!({"prompt":prompt});
+                let mut payload = json!({"prompt":prompt,"evaluation_mode":mode});
                 if index == 0 && !attachments.is_empty() {
                     payload["attachments"] = json!(attachments);
                 }
@@ -471,6 +532,10 @@ impl BenchmarkHarness for Harness {
                         Some(&payload),
                     )
                     .await?;
+                ensure(
+                    submitted["evaluation_mode"] == mode,
+                    "Server did not confirm evaluation isolation",
+                )?;
                 state["turns"][index]["run_id"] = submitted["run_id"].clone();
                 evidence::write(&statepath, &state)?;
             }
@@ -510,9 +575,21 @@ impl BenchmarkHarness for Harness {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             };
             evidence::write(&directory.join(format!("trace-{index}.json")), &trace)?;
+            turn_usage.push(usage(list(&trace["model_calls"])?));
             calls.extend(list(&trace["model_calls"])?.iter().cloned());
+            ensure(
+                trace["run"]["id"] == rid && trace["run"]["session_id"] == sid,
+                "Trace belongs to another execution",
+            )?;
             for i in list(&trace["invocations"])? {
+                unresolved |= !crate::settled(i);
                 let name = text(&i["tool_name"])?;
+                if !matches!(
+                    name,
+                    "search_capabilities" | "activate_tools" | "read_skill"
+                ) {
+                    first_action.get_or_insert(tools.len());
+                }
                 tools.push(name.to_string());
                 let r = &i["result"];
                 if r["_host_execution"] == true
@@ -522,15 +599,14 @@ impl BenchmarkHarness for Harness {
                 {
                     successful.push(name.to_string());
                 }
-                if name == "read_skill"
-                    && r["content"].as_str().is_some_and(|s| !s.is_empty())
-                    && !crate::flagged(&r["isError"])
-                {
-                    reads.push(
-                        json!({"id":i["arguments"]["id"],"revision":r["revision"],"run_id":rid}),
-                    );
-                    if r["path"] == "resource-index.json" {
-                        resources.push(json!({"id":i["arguments"]["id"],"revision":r["revision"],"run_id":rid,"resources":r.get("selected_resources").cloned().unwrap_or(json!([]))}));
+                if let Some(path) = crate::skill_read_path(i) {
+                    let read = json!({"id":i["arguments"]["id"],"revision":r["revision"],"run_id":rid,
+                        "turn":index+1,"position":tools.len()-1,"path":path});
+                    reads.push(read.clone());
+                    if path == "resource-index.json" {
+                        let mut selection = read;
+                        selection["resources"] = r["selected_resources"].clone();
+                        resources.push(selection);
                     }
                 }
             }
@@ -564,13 +640,17 @@ impl BenchmarkHarness for Harness {
                 .unwrap_or("")
                 .to_string();
             if let Some(a) = response["artifacts"].as_array() {
-                cards.extend(a.iter().cloned());
+                cards.extend(a.iter().cloned().map(|card| (index + 1, card)));
+            }
+            // A follow-up must not regenerate a failed or uncertain prerequisite.
+            if trace["run"]["status"] != "succeeded" {
+                break;
             }
         }
         let measured = usage(&calls);
         let (mut artifacts, mut errors, mut seen) =
             (Vec::new(), Vec::new(), std::collections::BTreeSet::new());
-        for card in cards {
+        for (turn, card) in cards {
             let key = card
                 .get("artifact_id")
                 .filter(|value| crate::flagged(value))
@@ -582,12 +662,41 @@ impl BenchmarkHarness for Harness {
                 .unwrap_or(Value::Null);
             if !key.is_null() && seen.insert(key.to_string()) {
                 match self.artifact(&card, directory, artifacts.len()).await {
-                    Ok(Some(value)) => artifacts.push(value),
+                    Ok(Some(mut value)) => {
+                        value["turn"] = json!(turn);
+                        artifacts.push(value);
+                    }
                     Ok(None) => {}
                     Err(_) => {
                         errors.push(json!({"index":seen.len()-1,"code":"ArtifactInspectionFailed"}))
                     }
                 }
+            }
+        }
+        // Evaluate only unambiguous audio → video pairs. Ambiguous sources
+        // require human review. Never substitute the first unrelated song.
+        for index in 0..artifacts.len() {
+            let video = &artifacts[index];
+            if video["extension"] != ".mp4" || video["audio"] != true {
+                continue;
+            }
+            let mut prior = artifacts[..index].iter().enumerate().filter(|(_, file)| {
+                file["turn"].as_u64() < video["turn"].as_u64()
+                    && file["audio"] == true
+                    && matches!(file["extension"].as_str(), Some(".mp3" | ".wav"))
+            });
+            let Some((source, file)) = prior.next() else {
+                continue;
+            };
+            if prior.next().is_some() {
+                continue;
+            }
+            let input = directory.join(format!("artifact-{source}{}", text(&file["extension"])?));
+            let output = directory.join(format!("artifact-{index}.mp4"));
+            if let Ok(mut evidence) = crate::audio_match::compare(&input, &output).await {
+                evidence["source_turn"] = file["turn"].clone();
+                evidence["source_sha256"] = file["sha256"].clone();
+                artifacts[index]["audio_match"] = evidence;
             }
         }
         let bindings: std::collections::BTreeSet<_> = calls
@@ -603,7 +712,7 @@ impl BenchmarkHarness for Harness {
             .map(|c| c["duration_ms"].as_u64())
             .collect::<Option<Vec<_>>>()
             .map(|v| v.iter().sum::<u64>());
-        let result = json!({"state":states.last(),"turn_states":states,"text":answer,"artifacts":artifacts,"run_ids":runs,"tool_names":tools,"successful_tool_names":successful,"artifact_errors":errors,"usage":measured,"tokens":if measured["unknown_model_calls"]==0{Some(number(&measured["total_tokens"])?) }else{None},"runtime_fingerprint":fingerprint,"runtime_drift":self.fingerprint().await?!=fingerprint,"model_bindings":bindings,"skill_reads":reads,"skill_resource_reads":resources,"elapsed_ms":now_ms().saturating_sub(state["started_at_unix_ms"].as_u64().unwrap_or(now_ms())),"model_duration_ms":duration});
+        let result = json!({"state":states.last(),"turn_states":states,"turn_usage":turn_usage,"text":answer,"artifacts":artifacts,"run_ids":runs,"tool_names":tools,"successful_tool_names":successful,"artifact_errors":errors,"usage":measured,"tokens":if measured["unknown_model_calls"]==0{Some(number(&measured["total_tokens"])?) }else{None},"runtime_fingerprint":fingerprint,"runtime_drift":self.fingerprint().await?!=fingerprint,"model_bindings":bindings,"unresolved_invocations":unresolved,"first_action":first_action,"skill_reads":reads,"skill_resource_reads":resources,"elapsed_ms":now_ms().saturating_sub(state["started_at_unix_ms"].as_u64().unwrap_or(now_ms())),"model_duration_ms":duration});
         evidence::write(&resultpath, &result)?;
         Ok(result)
     }

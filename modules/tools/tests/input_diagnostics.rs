@@ -36,3 +36,28 @@ fn missing_native_field_is_explicit_and_invalid_schema_is_not_correctable() {
         .is_err()
     );
 }
+
+#[test]
+fn alternative_diagnostics_keep_the_declared_repair_mode_without_echoing_source() {
+    let schema = json!({"oneOf":[
+        {"title":"Saved resource", "description":"Stage source with the editing interface first.", "properties":{"files":{"maxProperties":0}}},
+        {"title":"New resource", "description":"Omit the saved resource identity.", "not":{"required":["resource_id"]}}
+    ]});
+    let input = json!({"resource_id":"saved", "files":{"code":"PRIVATE_SOURCE"}});
+    let report = input_diagnostics(&schema, &input).unwrap().unwrap();
+    let errors = report["errors"].as_array().unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e["alternative"]["title"] == "Saved resource"
+                && e["alternative"]["description"]
+                    == "Stage source with the editing interface first.")
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e["alternative"]["title"] == "New resource")
+    );
+    assert!(!report.to_string().contains("PRIVATE_SOURCE"));
+    assert_eq!(input["files"]["code"], "PRIVATE_SOURCE");
+}

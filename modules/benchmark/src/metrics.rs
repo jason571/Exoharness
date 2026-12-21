@@ -72,6 +72,11 @@ pub struct Retention<'a> {
     pub runtimes: Option<&'a Value>,
 }
 pub fn retain(rows: &[Value], options: Retention<'_>) -> Value {
+    retain_with_tolerance(rows, options, 0.40)
+}
+// Fail on sustained increases, not one stochastic outlier in a small sample.
+// For equal delivery counts, cap both typical cost and total spend per delivery.
+pub fn retain_with_tolerance(rows: &[Value], options: Retention<'_>, tolerance: f64) -> Value {
     let mut reasons = BTreeSet::new();
     let mut observed = BTreeSet::new();
     let mut runs = BTreeSet::new();
@@ -111,6 +116,9 @@ pub fn retain(rows: &[Value], options: Retention<'_>) -> Value {
         {
             reasons.insert("runtime_drift");
         }
+        if row["unresolved_invocations"] == true {
+            reasons.insert("unresolved_invocation");
+        }
         if row["tokens"].as_u64().is_none() {
             reasons.insert("unknown_usage");
         }
@@ -122,6 +130,9 @@ pub fn retain(rows: &[Value], options: Retention<'_>) -> Value {
         if row["review_pending"] == true {
             reasons.insert("delivery_review_pending");
         }
+    }
+    if !(0.0..=1.0).contains(&tolerance) {
+        reasons.insert("invalid_cost_tolerance");
     }
     if options.repeats < 3 {
         reasons.insert("insufficient_repeats");
@@ -137,6 +148,38 @@ pub fn retain(rows: &[Value], options: Retention<'_>) -> Value {
     }
     if paired.values().any(|p| p[1] < p[0]) {
         reasons.insert("task_regression");
+    }
+    let mut breakdown = json!({});
+    for (field, dimension, reason) in [
+        ("task_id", "tasks", "task_cost_regression"),
+        ("group", "groups", "group_cost_regression"),
+    ] {
+        let mut buckets = BTreeMap::<&str, [Vec<Value>; 2]>::new();
+        for r in rows {
+            if let Some(k) = r[field].as_str() {
+                buckets.entry(k).or_default()[usize::from(r["mode"] == "candidate")]
+                    .push(r.clone());
+            }
+        }
+        for (k, [a, b]) in buckets {
+            let a = aggregate(&a);
+            let b = aggregate(&b);
+            let exceeds = |metric: &str| {
+                a[metric]
+                    .as_f64()
+                    .zip(b[metric].as_f64())
+                    .is_some_and(|(x, y)| y > x * (1.0 + tolerance))
+            };
+            let regression = a["deliveries"] == b["deliveries"]
+                && a["deliveries"] != 0
+                && (exceeds("median_tokens")
+                    || exceeds("tokens_per_delivery")
+                    || (a["attempts"].as_u64().unwrap_or(0) >= 20 && exceeds("p95_tokens")));
+            if regression {
+                reasons.insert(reason);
+            }
+            breakdown[dimension][k] = json!({"base":a,"candidate":b,"cost_regression":regression});
+        }
     }
     let base = aggregate(
         &rows
@@ -171,5 +214,5 @@ pub fn retain(rows: &[Value], options: Retention<'_>) -> Value {
     if !accuracy && !gain {
         reasons.insert("no_measured_gain_including_learning");
     }
-    json!({"retain":reasons.is_empty(),"reasons":reasons,"base":base,"candidate":candidate,"learner_tokens":options.learning_tokens,"candidate_tokens_per_delivery_including_learning":amortized,"scope":"local candidate artifact only; no production import or permission change"})
+    json!({"breakdown":breakdown,"cost_tolerance":tolerance,"retain":reasons.is_empty(),"reasons":reasons,"base":base,"candidate":candidate,"learner_tokens":options.learning_tokens,"candidate_tokens_per_delivery_including_learning":amortized,"scope":"local candidate artifact only; no production import or permission change"})
 }

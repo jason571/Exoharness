@@ -13,7 +13,7 @@
       this.value = value === "light" ? "light" : "dark";
       document.documentElement.dataset.portalTheme = this.value;
       document.documentElement.style.colorScheme = this.value;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", this.value === "light" ? "#ffffff" : "#0b0b0c");
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", this.value === "light" ? "#ffffff" : "#080e1b");
       if (persist) { try { localStorage.setItem(key, this.value); } catch { /* Browser storage may be unavailable. */ } }
       window.dispatchEvent(new CustomEvent("exoharness:theme-change", { detail: this.value }));
     },

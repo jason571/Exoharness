@@ -3,6 +3,7 @@
 // Commercial licensing: contact flyangqn@gmail.com.
 
 //! Protocol adapters return bytes only. Persistence/delivery belongs to Artifacts.
+mod openai;
 mod volcengine;
 use crate::{
     ErrorKind,
@@ -32,6 +33,9 @@ pub(crate) async fn run(
         binding.model["model_type"].as_str(),
         binding.provider["api"].as_str(),
     ) {
+        (Some("tts"), Some("openai_speech")) => {
+            openai::run(client, binding, text, request_limit, response_limit).await
+        }
         (Some("tts"), Some("volcengine_tts_sse")) => {
             volcengine::run(client, binding, text, request_limit, response_limit).await
         }

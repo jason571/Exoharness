@@ -142,3 +142,32 @@ fn missing_empty_or_invalid_messages_keep_indeterminate_and_numeric_progress() {
         assert_eq!(projected["message"], "正在处理...");
     }
 }
+
+#[test]
+fn previous_length_stops_are_reclassified_only_with_structured_evidence() {
+    let mut v = json!({"turns":[
+        {"run_status":"failed","response":{"model_error":{"kind":"OutputLimit","diagnostic":"private"},"public_notice":{"code":"service_unavailable"}}},
+        {"run_status":"failed","response":{"model_error":{"kind":"Http"},"public_notice":{"code":"service_unavailable"}}},
+        {"run_status":"failed","response":{"model_error":{"kind":"OutputLimit"},"public_notice":{"code":"capability_permission_required"}}}
+    ]});
+    history(&mut v);
+    assert_eq!(
+        v["turns"][0]["response"]["public_notice"]["code"],
+        "model_output_limit"
+    );
+    assert!(
+        v["turns"][0]["run_error"]
+            .as_str()
+            .unwrap()
+            .contains("单次输出")
+    );
+    assert_eq!(
+        v["turns"][1]["response"]["public_notice"]["code"],
+        "service_unavailable"
+    );
+    assert_eq!(
+        v["turns"][2]["response"]["public_notice"]["code"],
+        "capability_permission_required"
+    );
+    assert!(!v.to_string().contains("private"));
+}

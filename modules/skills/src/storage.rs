@@ -28,6 +28,26 @@ impl Packages {
         directory(&root.join("removing"))?;
         Ok(Self { root })
     }
+    // A shared mount must have a single identity, even if two hosts use different paths.
+    pub(crate) fn namespace(&self) -> Result<String> {
+        let dir = self.root.join("packages");
+        real_directory(&dir)?;
+        let marker = dir.join(".store-id");
+        if !marker.try_exists()? {
+            let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+            let mut seed = [0; 32];
+            getrandom::fill(&mut seed).map_err(|_| crate::SkillError::Io)?;
+            temp.write_all(&seed)?;
+            temp.as_file().sync_all()?;
+            if let Err(e) = temp.persist_noclobber(&marker)
+                && e.error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(crate::SkillError::Io);
+            }
+        }
+        let meta = fs::symlink_metadata(&marker)?;
+        if !meta.is_file() || meta.len() != 32 { return Err(crate::SkillError::Io); }
+        Ok(format!("{:x}", Sha256::digest(fs::read(marker)?)))
+    }
     fn path(&self, id: &str, hash: &str) -> Result<PathBuf> {
         if hash.len() != 64
             || !hash

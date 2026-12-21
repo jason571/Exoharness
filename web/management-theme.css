@@ -3,44 +3,75 @@
 /* Commercial licensing: contact flyangqn@gmail.com. */
 
 /* Management palette overrides; portal and generated content keep their own themes. */
-html.management-console[data-management-theme="light"] {
-  --bg: #f4f7f6;
-  --surface: #ffffff;
-  --surface-strong: #f7faf8;
-  --surface-soft: #ecf3ef;
-  --line: #dce5df;
-  --line-strong: #bacfc2;
-  --text: #1c3329;
-  --muted: #5d7468;
-  --green: #18744f;
-  --green-strong: #11815a;
-  --amber: #946d13;
-  --red: #b53b37;
-  --blue: #286bb3;
-  --shadow: 0 8px 28px rgba(29, 59, 44, .06);
+html.management-console {
+  --bg: #080f1e;
+  --surface: #101b30;
+  --surface-strong: #15233c;
+  --surface-soft: #192b47;
+  --chrome: #0c1629;
+  --field: #0a1427;
+  --text: #edf4ff;
+  --muted: #a1b3cf;
+  --line: #233653;
+  --line-strong: #3b5275;
+  --accent: #84b6ff;
+  --cyan: #53dcfa;
+  --success: #50dfbf;
+  --red: #ff989f;
+  --amber: #ffc574;
+  --blue: #79b7ff;
+  --radius: 14px;
+  --shadow: 0 5px 15px #03091826;
+  --tint: #162e53;
+  --selection-line: #315a93;
+  --primary: #2863e4;
+  /* Older component styles call the action color green. */
+  --green: var(--accent);
+  --green-strong: var(--accent);
+  accent-color: var(--primary);
+  scroll-padding-top: 90px;
 }
-html.management-console[data-management-theme="light"] body { background: radial-gradient(circle at 75% 0%, #eaf3ee, var(--bg) 34rem); }
-html.management-console[data-management-theme="light"] .ambient { opacity: .06; }
+html.management-console[data-management-theme="light"] {
+  --bg: #f3f6fc;
+  --surface: #fff;
+  --surface-strong: #f5f8fe;
+  --surface-soft: #ebf1fc;
+  --chrome: #fff;
+  --field: #fff;
+  --text: #172743;
+  --muted: #526684;
+  --line: #dce4f1;
+  --line-strong: #bac9e0;
+  --accent: #1e56c8;
+  --cyan: #036d97;
+  --success: #087454;
+  --amber: #915504;
+  --red: #b52c41;
+  --blue: #195ac0;
+  --shadow: 0 4px 14px #233e700a;
+  --tint: #e9f1ff;
+  --selection-line: #bbcffa;
+}
 html.management-console[data-management-theme="light"] :is(.topbar.management-header, .management-header > .main-nav) { color: var(--text); background: #fff; border-color: var(--line); }
 html.management-console[data-management-theme="light"] :is(.main-nav a, .mobile-nav-toggle, .mobile-nav-close, .management-nav-collapse, .management-theme-toggle) { color: var(--muted); }
-html.management-console[data-management-theme="light"] .main-nav a.active { color: var(--green); border-color: #c4ddce; background: #eaf4ee; box-shadow: inset 3px 0 var(--green); }
-html.management-console[data-management-theme="light"] :is(.main-nav a:hover, .management-nav-collapse:hover, .management-theme-toggle:hover) { color: var(--green); background: #edf5f0; }
+html.management-console[data-management-theme="light"] .main-nav a.active { color: var(--green); border-color: var(--selection-line); background: var(--tint); box-shadow: inset 3px 0 var(--green); }
+html.management-console[data-management-theme="light"] :is(.main-nav a:hover, .management-nav-collapse:hover, .management-theme-toggle:hover) { color: var(--green); background: var(--surface-soft); }
 html.management-console[data-management-theme="light"] :is(.brand-mark, .main-nav-icon) { color: var(--green); }
-html.management-console[data-management-theme="light"] .brand-mark { background: #edf6f0; box-shadow: none; border-color: #c4ddce; }
+html.management-console[data-management-theme="light"] .brand-mark { background: var(--surface-strong); box-shadow: none; border-color: var(--selection-line); }
 html.management-console[data-management-theme="light"] .status-dot.online { background: #269360; box-shadow: 0 0 0 4px rgba(38,147,96,.1); }
 html.management-console[data-management-theme="light"] :is(.ui-language-switch, .mobile-nav-toggle, .mobile-nav-close, .management-nav-collapse, .management-theme-toggle) { background: #fff; border-color: var(--line); }
 html.management-console[data-management-theme="light"] :is(.phase-card, .service-summary, .metric-tile, .metrics article, .user-record, .agent-save-bar, .user-installed-item) { background: #fff; border-color: var(--line); }
 html.management-console[data-management-theme="light"] :is(.panel, .agent-capability-picker, .import-kind-tabs, .mcp-method-tabs, .mcp-json-editor, .mcp-json-guide, .trace-drawer, .trace-drawer-header, .trace-drawer-body, .trace-result-section, .model-advanced, .test-box, .mobile-nav-identity, .setup-guide article) { color: var(--text); background: #fff; border-color: var(--line); }
 html.management-console[data-management-theme="light"] :is(input, textarea, select, .capability-search input, .audit-search input, .trace-search input, .knowledge-admin-grid .stack-form input, .knowledge-admin-grid .stack-form textarea, .knowledge-quick-category input, .knowledge-quick-category select, #mcp-json-input) { color: var(--text); background: #fff; border-color: var(--line-strong); }
-html.management-console[data-management-theme="light"] :is(input, textarea)::placeholder { color: #7c8f84; }
-html.management-console[data-management-theme="light"] :is(input, textarea, select):focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(24,116,79,.1); }
+html.management-console[data-management-theme="light"] :is(input, textarea)::placeholder { color: #667793; }
+html.management-console[data-management-theme="light"] :is(input, textarea, select):focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(38,102,240,.12); }
 html.management-console[data-management-theme="light"] .scheduler-limit-card { color: var(--text); background: var(--surface-strong); border-color: var(--line-strong); }
 html.management-console[data-management-theme="light"] .scheduler-limit-card :is(#scheduler-user-limit, #scheduler-global-limit) { color: var(--text); background: #fff; border-color: var(--muted); }
 html.management-console[data-management-theme="light"] .scheduler-limit-card :is(#scheduler-user-limit, #scheduler-global-limit):focus { border-color: var(--green); }
 html.management-console[data-management-theme="light"] :is(.button.primary, .save-configuration) { color: #fff; background: var(--green); }
 html.management-console[data-management-theme="light"] .button.danger { color: var(--red); background: #fff0ee; border-color: #edc5c0; }
 html.management-console[data-management-theme="light"] :is(.kind-icon, .import-kind-icon, .agent-scope-tabs, .metadata div, .user-assignment, .trace-context-card, .technical-id) { color: var(--text); background: var(--surface-strong); }
-html.management-console[data-management-theme="light"] :is(.capability-card:hover, .capability-card.selected, .trace-run-item:hover, .trace-run-item.active, .trace-turn-item.active, .user-list-item.active, .user-list-item:hover, .import-kind-tab.active, .mcp-method-tab.active, .model-item.selected, .agent-profile-item.selected) { color: var(--green); background: #edf6f0; border-color: #c4ddce; }
+html.management-console[data-management-theme="light"] :is(.capability-card:hover, .capability-card.selected, .trace-run-item:hover, .trace-run-item.active, .trace-turn-item.active, .user-list-item.active, .user-list-item:hover, .import-kind-tab.active, .mcp-method-tab.active, .model-item.selected, .agent-profile-item.selected) { color: var(--green); background: var(--surface-strong); border-color: var(--selection-line); }
 html.management-console[data-management-theme="light"] :is(.result-view, .manifest-details pre, .skill-instructions-section pre, .trace-code, .trace-output, .trace-result-section pre, .trace-drawer pre, .model-test-result, .user-conversation, .agent-avatar-upload, .agent-skill-option, .model-card, .agent-profile-item) { color: var(--text); background: var(--surface-strong); border-color: var(--line); }
 html.management-console[data-management-theme="light"] :is(.management-heading p, .management-table th, .metric-tile span, .readiness-item p, .panel-copy, .mcp-json-status span, .mcp-json-notes, .runtime-path code, .technical-id code, .trace-run-prompt, .audit-record-copy p, .agent-skill-description, .user-created, .user-identity p, .import-kind-tab small) { color: var(--muted); }
 html.management-console[data-management-theme="light"] :is(.management-table td, .management-table th, .management-tabs, .readiness-item, .user-assignment, .agent-save-bar, .user-list-item, .agent-capability-picker, .trace-drawer-header) { border-color: var(--line); }
@@ -49,7 +80,7 @@ html.management-console[data-management-theme="light"] :is(.model-page-heading h
 html.management-console[data-management-theme="light"] .json-guide-copy code { color: var(--green); }
 html.management-console[data-management-theme="light"] .audit-capability { color: var(--text) !important; }
 html.management-console[data-management-theme="light"] .management-error { color: var(--red); background: #fff0ee; }
-html.management-console[data-management-theme="light"] :is(.users-notice, .readonly-banner, .import-boundary-note) { color: var(--muted); background: #edf6f0; border-color: var(--line-strong); }
+html.management-console[data-management-theme="light"] :is(.users-notice, .readonly-banner, .import-boundary-note) { color: var(--muted); background: var(--surface-strong); border-color: var(--line-strong); }
 html.management-console[data-management-theme="light"] :is(.overview-task-status[data-status="succeeded"], .user-conversation-status[data-status="succeeded"]) { color: #216a42; background: #e5f3e9; }
 html.management-console[data-management-theme="light"] :is(.overview-task-status[data-status="failed"], .user-conversation-status[data-status="failed"]) { color: #aa3734; background: #fff0ee; }
 html.management-console[data-management-theme="light"] :is(.overview-task-status[data-status="recoverable"], .overview-task-status[data-status="waiting_authorization"], .user-conversation-status[data-status="recoverable"]) { color: #865d14; background: #fff6df; }
@@ -62,17 +93,398 @@ html.management-console[data-management-theme="light"] :is(.trace-prompt, .trace
 html.management-console[data-management-theme="light"] .trace-prompt { background: var(--surface-strong); border-color: var(--green); }
 html.management-console[data-management-theme="light"] :is(.trace-run-item-meta, .trace-run-item-meta code, .trace-conversation-meta code, .trace-overview-heading code, .trace-flow-legend, .trace-flow-sequence, .trace-flow-copy small, .trace-flow-edge, .trace-flow-edge small, .trace-step time, .trace-step code, .trace-step-meta small, .trace-event-data summary, .trace-json-section button) { color: var(--muted); }
 html.management-console[data-management-theme="light"] .trace-flow-sequence { background: var(--surface-strong); border-color: var(--line); }
-html.management-console[data-management-theme="light"] :is(.trace-flow-node:not(:disabled):hover, .trace-flow-node.selected, .trace-timeline-modes button[aria-pressed="true"], .trace-detail-tabs button.active) { color: var(--text); background: #edf6f0; border-color: var(--green); }
+html.management-console[data-management-theme="light"] :is(.trace-flow-node:not(:disabled):hover, .trace-flow-node.selected, .trace-timeline-modes button[aria-pressed="true"], .trace-detail-tabs button.active) { color: var(--text); background: var(--surface-strong); border-color: var(--green); }
 html.management-console[data-management-theme="light"] :is(.trace-usage-row:hover, .trace-usage-row.selected) { color: var(--text); background: #e9f3fc; border-color: var(--blue); }
 html.management-console[data-management-theme="light"] .trace-flow-edge > span { background: var(--green); }
-html.management-console[data-management-theme="light"] .trace-usage-bar { background: #dce5df; }
+html.management-console[data-management-theme="light"] .trace-usage-bar { background: var(--line); }
 html.management-console[data-management-theme="light"] .trace-step-marker { border-color: var(--surface); }
 html.management-console[data-management-theme="light"] .trace-detail-drawer { box-shadow: -18px 0 60px rgba(29,59,44,.18); }
 html.management-console[data-management-theme="light"] :is(.trace-detail-close, .trace-json-section button) { background: var(--surface-strong); border-color: var(--line); }
-html.management-console[data-management-theme="light"] :is(.trace-detail-close:hover, .trace-drawer-toolbar button:hover:not(:disabled), .trace-detail-tabs button:hover) { color: var(--text); background: #edf6f0; }
+html.management-console[data-management-theme="light"] :is(.trace-detail-close:hover, .trace-drawer-toolbar button:hover:not(:disabled), .trace-detail-tabs button:hover) { color: var(--text); background: var(--surface-strong); }
 html.management-console[data-management-theme="light"] .trace-detail-kind[data-kind="skill"] { color: #6745a1; background: #f1edfa; border-color: #d7c9ef; }
 html.management-console[data-management-theme="light"] .trace-flow-icon { color: #fff; }
 html.management-console[data-management-theme="light"] .trace-flow-node.model .trace-flow-icon { background: var(--blue); }
 html.management-console[data-management-theme="light"] .trace-flow-node.skill .trace-flow-icon { background: #6745a1; }
 html.management-console[data-management-theme="light"] .trace-flow-node.result .trace-flow-icon { background: var(--green); }
 html.management-console[data-management-theme="light"] .import-page-shell :is(.selected-files, .file-preview) { color: var(--text); background: var(--surface-strong); border-color: var(--line); }
+
+/* Execution workspace and overview share the management palette. */
+.trace-page [hidden], .overview-page [hidden] { display: none !important }
+.trace-page-shell { max-width: 1540px; padding-top: 24px }
+.trace-heading { align-items: center; margin-bottom: 18px }
+.trace-heading h1 { font-size: clamp(28px, 2.5vw, 36px); line-height: 1.2 }
+.trace-heading .eyebrow { margin-bottom: 6px }
+.trace-heading > div:first-child > p:last-child { margin-top: 6px; font-size: 13px }
+.trace-page :is(.trace-panel-heading p,.trace-run-item-meta,.trace-turn-meta,.trace-metrics span,.trace-overview-heading time,.trace-turn-heading small,.trace-flow-copy em,.trace-step-meta,.trace-conversation-meta) { font-size: 12px }
+.trace-page :is(.trace-run-item-head strong,.trace-turn-heading,.trace-turn-prompt,.trace-search input,.trace-step-text) { font-size: 13px }
+.trace-page .trace-run-item-meta { font-size: 11px }
+.trace-run-panel { padding: 15px; max-height: calc(100dvh - 108px) }
+.trace-run-list { min-height: 100px }
+.trace-run-item { gap: 7px; padding: 13px 12px }
+.trace-page :is(.trace-run-item.active,.trace-turn-item.active) { box-shadow: inset 3px 0 var(--green) }
+.trace-identity { display: flex; min-width: 0; align-items: center; gap: 8px; color: var(--muted); font-size: 12px }
+.trace-identity span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.trace-identity small { margin-left: auto; color: var(--amber); white-space: nowrap; font-size: 11px }
+.trace-page .trace-overview-heading code { color: var(--muted); font-size: 11px; overflow-wrap: anywhere }
+.trace-page :is(.trace-run-item-head i,.trace-status,.trace-turn-heading small)[data-status="recoverable"] { color: var(--amber); background: color-mix(in srgb,var(--amber) 10%,transparent) }
+.trace-page .trace-turn-heading small[data-status="succeeded"], #trace-owner { color: var(--green) }
+.trace-page .trace-turn-heading small[data-status="running"] { color: var(--blue) }
+.trace-conversation-meta { flex-wrap: wrap; gap: 8px 14px; overflow-wrap: anywhere }
+#trace-owner:empty { display:none }
+.trace-history:has(button:not([hidden])) { margin: 0 0 10px }
+.trace-page .trace-prompt { margin: 14px 0; max-height: 10em; overflow: auto; font-size: 14px }
+.trace-page .trace-metrics strong { font-size: 17px; font-variant-numeric: tabular-nums; margin-top: 4px }
+.trace-page .trace-metrics > div { padding: 10px 14px }
+.trace-page .trace-content { gap: 14px }
+.trace-page :is(.trace-usage-panel,.trace-flow-panel,.trace-timeline-panel,.trace-overview-panel) { scroll-margin-top: 88px }
+.trace-filters, .trace-jumps, .overview-switch { display:flex; gap: 5px; flex-wrap: wrap; align-items: center }
+.trace-filters, .overview-switch { margin-bottom: 12px }
+.trace-filters { gap: 3px }
+:is(.trace-filters,.trace-jumps,.overview-switch,.trace-flow-controls,.trace-history,.diagnostic-heading) button {
+  border-radius: 8px; border: 1px solid var(--line); padding: 7px 10px;
+  background: var(--surface-strong); font: inherit; font-size: 12px; line-height:1.35; font-weight:550; color: var(--muted); cursor:pointer;
+}
+.trace-filters button { flex:auto; padding: 7px 4px; border-color: transparent; background: transparent }
+.trace-filters b { font-variant-numeric:tabular-nums; font-weight: 550 }
+.trace-page .trace-jumps { gap: 8px }
+#trace-permalink { margin-left:auto }
+.trace-jumps button, .trace-history button { color: var(--text) }
+.trace-flow-controls { display:flex; justify-content:flex-end }
+.trace-flow-controls button { margin-bottom: 10px }
+:is(.trace-filters,.trace-jumps,.overview-switch,.trace-flow-controls,.trace-history,.diagnostic-heading) :is(button:hover,button[aria-pressed=true]) {
+  color: var(--green); border-color: color-mix(in srgb,var(--green) 44%,transparent); background: color-mix(in srgb,var(--green) 10%,transparent)
+}
+:is(#trace-diagnostics,#trace-drawer-diagnostic) {
+  --accent: var(--red);
+  margin-bottom: 15px; padding: 14px 16px; color: var(--text);
+  border: 1px solid color-mix(in srgb,var(--accent) 32%,var(--line));
+  background:color-mix(in srgb,var(--accent) 6%,transparent);
+  border-left: 3px solid var(--accent); border-radius: 12px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6;
+}
+#trace-diagnostics[data-severity=notice] { --accent: var(--amber) }
+.diagnostic-heading { display:flex; align-items:center; gap:12px; justify-content:space-between }
+.diagnostic-heading strong, #trace-drawer-diagnostic strong { color:var(--accent); font-size:15px }
+:is(#trace-diagnostics,#trace-drawer-diagnostic) p { margin:4px 0 0; color:var(--text) }
+#trace-diagnostics small { display:block; margin-top:10px; color:var(--muted); font-size:12px }
+.diagnostic-list { max-height: 204px; overflow:auto; scrollbar-width:thin; margin-top:6px; display:grid; gap:5px }
+.diagnostic-row { display:flex; width:100%; text-align:left; justify-content:space-between; align-items:center; gap:12px; padding:9px 11px; background:var(--surface-strong); border:1px solid var(--line); border-radius:8px; color:var(--text); font-size:13px; cursor:pointer }
+.diagnostic-row > span:first-child { min-width:0; overflow-wrap:anywhere }
+.diagnostic-row strong { font-weight:600; margin-right:10px }
+.diagnostic-row code { color:var(--muted); font-size:12px }
+.diagnostic-row span span { display:block; font:12px/1.55 monospace; margin-top:3px; overflow-wrap:anywhere }
+.diagnostic-row > span:last-child { white-space:nowrap; color:var(--green); font-size:12px }
+.diagnostic-row:hover { border-color:var(--green) }
+.trace-page .trace-step:focus { outline: 2px solid var(--green); outline-offset:-2px; border-radius:10px }
+.trace-page .trace-flow-node.error { box-shadow:inset 0 0 0 1px var(--red) }
+.trace-page .trace-flow-node.error .trace-flow-copy strong { color:var(--red) }
+.trace-page .trace-flow-node.error .trace-flow-icon { color:var(--bg) }
+.trace-page .trace-flow-node:disabled { opacity:1 }
+.trace-page .trace-step-error .trace-step-heading strong { color:var(--red) }
+.trace-page .trace-flow-copy strong { font-size:13px }
+.trace-page .trace-turn-list { max-height: 215px }
+.trace-page :is(.trace-usage-row, .trace-step, .trace-flow-row) { content-visibility:auto; contain-intrinsic-block-size:auto 92px }
+.overview-page .metric-tile { font-variant-numeric:tabular-nums }
+.overview-page .metric-tile[data-attention=true] strong { color:var(--red) }
+.overview-page .overview-task-status { white-space:nowrap }
+.overview-page .overview-task strong { font-size:14px }
+.overview-page #overview-activity td:last-child { white-space: nowrap }
+@media(max-width: 1050px) {
+  .trace-page .trace-usage-row { gap: 8px }
+  .trace-page .trace-metrics > div { padding:10px }
+}
+@media(max-width: 720px) {
+  .trace-page .trace-run-panel { position:static; max-height:none }
+  .trace-page .trace-run-list { max-height: 31dvh }
+  .trace-heading { flex-direction:row; gap:8px }
+  .trace-heading-actions .button { white-space: nowrap }
+  .trace-heading .eyebrow { display:none }
+  .trace-page .trace-jumps { display:grid; grid-template-columns:1fr 1fr }
+  #trace-permalink { margin:0 }
+  .trace-page .trace-panel-heading { gap:10px }
+  .trace-page :is(.trace-conversation-panel,.trace-overview-panel,.trace-timeline-panel,.trace-flow-panel,.trace-usage-panel) { padding:15px }
+  .diagnostic-row { flex-wrap:wrap; gap:5px }
+  .trace-page .trace-overview-heading { flex-wrap:wrap; gap:6px }
+  .trace-page .trace-conversation-meta { flex-direction:column; align-items:flex-start }
+  .trace-page .trace-metrics strong { font-size:15px }
+}
+
+#trace-content[data-unavailable] > :not(.trace-conversation-panel, #trace-load-error, #trace-loading) { display:none }
+#trace-load-error { padding:16px; color:var(--red); border:1px solid currentColor; border-radius:12px }
+.trace-page .trace-turn-item.active:has([data-status=failed]) { box-shadow:inset 3px 0 var(--red) }
+@media (min-width: 960px) {
+  .trace-page .trace-turn-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)) }
+}
+
+#trace-loading:not([hidden]) {
+  display:flex; align-items:center; gap:10px; padding:18px 22px;
+  color:var(--muted); font-size:14px;
+}
+#trace-loading::before {
+  content:""; width:16px; height:16px; border-radius:50%;
+  border:2px solid color-mix(in srgb,currentColor 24%,transparent);
+  border-top-color:currentColor;
+  animation:trace-wait .8s linear infinite;
+}
+@keyframes trace-wait { to { transform:rotate(360deg) } }
+@media (prefers-reduced-motion:reduce) { #trace-loading::before { animation:none } }
+
+.trace-explanation > strong { display:block; margin-top:6px; font-size:15px }
+.trace-explanation dl { display:grid; grid-template-columns: max-content minmax(0,1fr); gap:6px 18px; margin:12px 0 }
+.trace-explanation dt { color:var(--muted) }
+.trace-explanation dd { margin:0; overflow-wrap:anywhere }
+.trace-explanation > button { padding:6px 0 0; color:var(--green); background:none; border:0; cursor:pointer; font-size:13px }
+.trace-explanation > button:hover { text-decoration:underline }
+@media (max-width:650px) {
+  .trace-explanation dl { display:block }
+  .trace-explanation dt { margin-top:7px }
+}
+
+/* Shared console chrome. Keep portal screens independent. */
+.management-console body {
+  background: radial-gradient(ellipse at 72% 0, color-mix(in srgb, var(--accent) 8%, transparent), transparent 48rem), var(--bg);
+  font-family: Inter, "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.management-console .ambient { display:none }
+.management-console ::selection { background:#3574e6; color:white }
+.management-console :focus-visible { outline: 2px solid var(--accent); outline-offset:3px }
+.management-console :is(.panel,.phase-card,.service-summary,.metric-tile,.import-kind-tabs,.mcp-method-tabs,.user-record,.agent-save-bar) {
+  background:var(--surface); border-color:var(--line); border-radius:var(--radius); box-shadow:var(--shadow); backdrop-filter:none;
+}
+.management-console :is(.management-header,.management-header > .main-nav) { background:var(--chrome); border-color:var(--line) }
+.management-console .management-header .brand strong { font-size:17px; font-weight:680; letter-spacing:-.035em }
+.management-console .brand small { font-size:11px; letter-spacing:.06em }
+html.management-console[data-management-theme] .brand-mark {
+  background:linear-gradient(145deg,#24cef7,#2856eb 68%,#3932cf);
+  width:40px; height:40px; border-radius:12px; flex:none; box-shadow:inset 0 1px 1px #ffffff61,0 3px 12px #245cf331;
+  font-size:0; border:none;
+}
+.management-console .brand-mark::before {
+  content:""; width:25px; height:24px; background:#fff;
+  clip-path:polygon(50% 3%,100% 32%,100% 49%,50% 21%,15% 41%,15% 51%,50% 31%,100% 60%,100% 70%,50% 98%,0 70%,0 51%,50% 80%,85% 60%,85% 50%,50% 70%,0 41%,0 32%);
+}
+.management-console .management-header > .main-nav { gap:4px; scrollbar-color:var(--line-strong) transparent }
+.management-console .management-header > .main-nav > a { color:var(--muted); font-size:14px; min-height:43px; border-radius:9px; font-weight:500 }
+.management-console .main-nav a .main-nav-icon { color:inherit }
+.management-console .main-nav .nav-section {
+  display:block; font-size:11px; line-height:1.5; margin:13px 0 3px; padding-inline:14px;
+  color:var(--muted); font-weight:600; letter-spacing:.07em; text-transform:uppercase;
+}
+.management-console .main-nav .nav-section:first-of-type { margin-top:0 }
+html.management-console[data-management-theme] .main-nav > a.active {
+  color:var(--accent); background:linear-gradient(95deg,var(--tint),var(--surface-strong));
+  border-color:var(--selection-line); box-shadow:inset 3px 0 var(--accent); font-weight:650;
+}
+.management-console .main-nav > a.active::before { display:none }
+.management-console .management-header :is(.main-nav>a,.management-nav-collapse,.management-theme-toggle,.auth-account a,.auth-account button,.page-search):hover {
+  background:var(--surface-soft); color:var(--text)
+}
+.management-console .main-nav a:focus-visible { outline-offset:-2px }
+.management-console :is(.management-theme-toggle,.management-nav-collapse,.ui-language-switch,.mobile-nav-toggle,.mobile-nav-close,.page-search) {
+  border:1px solid var(--line); background:var(--surface-strong); color:var(--muted); border-radius:9px
+}
+.management-console .management-header .ui-language-switch { height:36px }
+.management-console .management-header .auth-role { font-size:12px; background:var(--tint); border-color:var(--selection-line); color:var(--accent); border-radius:7px }
+.management-console .management-header .auth-account > :is(button,a) { font-size:13px }
+.management-console .auth-account a[aria-current] { color:var(--accent); background:var(--tint) }
+.management-console :is(.status-dot.online,.summary-marker.available) { background:var(--success); box-shadow:0 0 0 4px color-mix(in srgb,var(--success) 11%,transparent) }
+.management-console .summary-marker.enabled { background:var(--accent) }
+.management-console .summary-marker.all { background:var(--cyan) }
+.page-search {
+  display:flex; align-items:center; gap:10px; grid-column:2; grid-row:1; height:36px; width:min(290px,100%);
+  min-width:0; padding:0 10px; font-size:13px; white-space:nowrap;
+}
+.page-search kbd { margin-left:auto; padding:2px 6px; border-radius:5px; border:1px solid var(--line-strong); font:11px system-ui }
+.page-finder {
+  padding:0; color:var(--text); background:var(--surface); border:1px solid var(--line-strong); border-radius:16px;
+  width:min(510px,92vw); margin:12dvh auto auto; box-shadow:0 26px 100px #0005; overflow:hidden;
+}
+.management-console dialog::backdrop { background:#030b1c99; backdrop-filter:blur(3px) }
+.page-finder > div { display:flex; align-items:center; padding:10px 16px; gap:10px; border-bottom:1px solid var(--line) }
+.management-console .page-finder input[type=search] { flex:1; min-width:0; width:auto; margin:0; background:none; border:none; padding:8px; outline:none; box-shadow:none; font-size:16px }
+.page-finder button { background:none; border:none; color:var(--muted); font-size:24px; padding:0 7px }
+.page-finder section { display:grid; padding:8px; max-height:min(54dvh,480px); overflow:auto }
+.page-finder a:not([hidden]) { display:flex; align-items:center; gap:14px; padding:12px; color:var(--text); text-decoration:none; border-radius:8px; font-size:14px }
+.page-finder a:is(:hover,:focus-visible), .page-finder:has(input:focus) a:nth-child(1 of :not([hidden])) { background:var(--tint); color:var(--accent); outline-offset:-2px }
+.page-finder p { text-align:center; color:var(--muted) }
+@media(min-width:1181px) {
+  html.management-console[data-management-nav=collapsed] .main-nav .nav-section { display:none }
+  .management-console .management-header > .main-nav { padding-top:22px }
+}
+@media(max-width:1180px) {
+  .management-console .management-header .page-search { width:36px; padding:0; justify-content:center; flex:none }
+  .page-search :is(span,kbd) { display:none }
+}
+@media(max-width:680px) {
+  .management-header .page-search { display:none }
+  .management-console .management-header .ui-language-switch { height:34px }
+}
+@media(max-height:740px) and (min-width:1181px) {
+  .management-console .management-header > .main-nav > a { min-height:36px }
+  .management-console .main-nav .nav-section { margin-top:6px }
+}
+
+/* Consistent type hierarchy and interactive surfaces across management routes. */
+html.management-console body > main.page { padding-top:28px; max-width:1480px }
+.management-console main.page > :is(.services-overview,.management-heading,.model-page-heading,.import-hero,.audit-page-heading,.trace-heading,.mc-heading) { margin:0 0 20px; align-items:center; gap:16px }
+.management-console main.model-settings-page > .mc-heading { margin-bottom:0 }
+.management-console main.page h1 { font-size:clamp(25px,2.2vw,32px); line-height:1.24; margin:0; letter-spacing:-.025em; color:var(--text); font-weight:690 }
+.management-console main.page h1 + p { font-size:14px; color:var(--muted); margin:7px 0 0; line-height:1.65; max-width:72ch }
+.management-console main.page .eyebrow { font:650 11px/1.4 ui-monospace,monospace; margin:0 0 7px; letter-spacing:.13em; color:var(--accent) }
+.management-console main.page .eyebrow::before { content:""; display:inline-block; width:17px; height:2px; margin-right:8px; vertical-align:middle; background:linear-gradient(90deg,var(--accent),var(--cyan)) }
+.management-console main.page .panel h2 { font-size:18px; line-height:1.45; font-weight:650; letter-spacing:-.02em }
+.management-console .panel-header { gap:14px }
+.management-console :is(.panel-copy,.stack-form label,.readiness-item p,.management-controls label,.trace-panel-heading p,.service-summary small,.metric-tile span) { color:var(--muted); font-size:13px; line-height:1.6 }
+.management-console .panel-header > a:not(.button) { white-space:nowrap; font-size:13px }
+.management-console .management-page a:not(.button,.brand,.main-nav a) { color:var(--accent) }
+.management-console .button { border-radius:9px; font-weight:560; transition:background .15s,border-color .15s,box-shadow .15s }
+html.management-console[data-management-theme] :is(.button.primary,.save-configuration) {
+  color:#fff; border-color:#3168e9; background:linear-gradient(110deg,#286bee,#2857db); box-shadow:inset 0 1px #ffffff24,0 3px 9px #0f4bc229;
+}
+html.management-console[data-management-theme] :is(.button.primary,.save-configuration):hover:not(:disabled) { background:#1e52d2; box-shadow:0 4px 16px #1b54d640 }
+.management-console :is(.button.ghost,.button.secondary) { border-color:var(--line-strong); background:var(--surface-strong); color:var(--text) }
+.management-console :is(.button.ghost,.button.secondary):hover:not(:disabled) { background:var(--tint); border-color:var(--selection-line); color:var(--accent) }
+.management-console .button:disabled { box-shadow:none; cursor:not-allowed }
+.management-console main :is(input:not([type=radio],[type=checkbox],[type=range],[type=file],[type=hidden],[type=color]),textarea,select) {
+  background-color:var(--field); border-color:var(--line-strong); color:var(--text); border-radius:9px
+}
+.management-console :is(input,textarea)::placeholder { color:var(--muted); opacity:.85 }
+.management-console main :is(input,select,textarea):focus { outline:2px solid var(--accent); outline-offset:1px; box-shadow:none }
+.management-console :is(.trace-search,.audit-search,.capability-search,.mc-search) { background:var(--field); border-color:var(--line-strong) }
+.management-console :is(.filter-row,.trace-timeline-modes,.trace-detail-tabs,.agent-scope-tabs,.mc-head,.mc-bar,.agent-capability-picker,.agent-profile-item,.user-assignment,.mcp-json-editor,.mcp-json-guide,.selected-files,.file-preview) { background:var(--surface-strong); border-color:var(--line) }
+.management-console :is(.management-tabs,.external-tabs) { border-color:var(--line) }
+.management-console .management-tabs button { color:var(--muted) }
+.management-console :is(.management-tabs,.external-tabs) button[aria-selected=true] { border-color:var(--accent); color:var(--accent) }
+html.management-console[data-management-theme] :is(.import-kind-tab.active,.mcp-method-tab.active,.filter.active,.audit-filter.active,.agent-profile-item.selected,.capability-card.selected,.trace-run-item.active,.trace-turn-item.active,.user-list-item.active,.agent-scope-tabs [aria-selected=true],.management-tabs button[aria-selected=true],.overview-switch [aria-pressed=true],.trace-filters [aria-pressed=true],#model-filters [aria-pressed=true]) {
+  background:var(--tint); border-color:var(--selection-line); color:var(--accent)
+}
+.management-console :is(.import-kind-icon,.kind-icon,.agent-avatar-preview,.config-section-heading > span,.trace-empty-icon,.count-badge,.trace-count,.trace-detail-kind) { color:var(--accent); border-color:var(--selection-line); background:var(--tint) }
+.management-console :is(.import-kind-tab strong,.mcp-method-tab strong,.trace-prompt,.trace-step p,.trace-flow-copy strong,.trace-metrics strong,.trace-facts dd,.agent-profile-item strong) { color:var(--text) }
+.management-console :is(.phase-card small,.import-kind-tab small,.mcp-method-tab small,.trace-run-item-meta,.trace-flow-legend,.trace-flow-sequence,.trace-conversation-meta code,.agent-profile-item small) { color:var(--muted) }
+.management-console :is(.users-notice,.readonly-banner,.import-boundary-note,.import-safety-note,.trace-prompt) { color:var(--muted); background:var(--surface-strong); border-color:var(--selection-line) }
+.management-console .users-notice strong { color:var(--accent) }
+.management-console :is(.trace-flow,.trace-metrics>div,.trace-usage-row,.trace-facts>div,.trace-code,.trace-event-data pre,.trace-drawer pre,.trace-json-section pre,.result-view,.manifest-details pre,.skill-instructions-section pre,.metadata div,.test-box,.model-advanced) { background:var(--surface-strong); border-color:var(--line); color:var(--text) }
+.management-console :is(.trace-detail-drawer,.trace-drawer-toolbar,.trace-flow-node,.trace-drawer,.trace-drawer-header,.trace-drawer-body,.trace-result-section,.toast:not(.error)) { color:var(--text); background:var(--surface); border-color:var(--line-strong) }
+.management-console .trace-page .trace-flow-node.selected { background:var(--tint); border-color:var(--accent) }
+.management-console .trace-page .trace-prompt { color:var(--text); border-left-color:var(--accent) }
+.management-console :is(.overview-task-status,.user-conversation-status,.trace-status,.trace-turn-heading small,.trace-run-item-head i)[data-status=succeeded] { color:var(--success); background:color-mix(in srgb,var(--success) 10%,transparent) }
+.management-console .toast.error { color:#ffe4e4; background:#661e32; border-color:#ba4153 }
+.management-console :is(.management-table td,.management-table th,.readiness-item,.user-record,.management-tabs) { border-color:var(--line) }
+.management-console .management-table th { position:sticky; top:0; background:var(--surface-strong); z-index:1; color:var(--muted); font-size:12px; font-weight:600 }
+.management-console .management-table tbody tr:hover { background:var(--surface-strong) }
+.management-console :is(.management-table,.metric-tile,.trace-metrics,.resource-item,.mc-card) { font-variant-numeric:tabular-nums }
+.management-console .management-table { scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent }
+.management-console .management-table td { line-height:1.6 }
+.management-console .management-panel { padding:21px }
+.management-console .metric-tile { position:relative; padding:18px 20px; min-width:0; overflow:hidden; --metric:var(--accent) }
+.management-console .metric-tile strong { margin-top:6px; line-height:1.3; font-size:clamp(20px,1.9vw,30px); letter-spacing:-.035em }
+.management-console .metric-tile:nth-child(2) { --metric:var(--cyan) }
+.overview-page .metric-tile:nth-child(3) { --metric:var(--amber) }
+.overview-page .metric-tile[data-attention=true] { --metric:var(--red) }
+.overview-page .metric-tile:nth-child(4) { --metric:var(--success) }
+.overview-page .metric-tile:nth-child(5) { --metric:#a494ff }
+.management-console .metric-tile::before { content:""; display:block; position:absolute; inset:0 0 auto; height:2px; background:linear-gradient(90deg,var(--metric),transparent) }
+.management-console .metric-tile::after {
+  content:""; position:absolute; right:-14px; bottom:-22px; width:80px; height:80px;
+  transform:rotate(-30deg); pointer-events:none; opacity:.17;
+  background:repeating-linear-gradient(90deg,var(--metric) 0 2px,transparent 2px 8px);
+  mask-image:linear-gradient(90deg,transparent,black);
+}
+.management-console #overview-status,.management-console #users-status { font-size:13px; line-height:1.65; margin:12px 0 }
+.overview-page .management-metrics { gap:14px; margin:0 0 20px; grid-template-columns:repeat(5,minmax(0,1fr)) }
+.overview-page .management-columns { align-items:start }
+.overview-page .resource-item { font-size:13px; margin:20px 0 }
+.overview-page .resource-item span { color:var(--muted) }
+.overview-page .resource-item progress { appearance:none; height:7px; border:0; border-radius:8px; overflow:hidden; background:var(--line); accent-color:var(--primary) }
+.resource-item progress::-webkit-progress-bar { background:var(--line) }
+.resource-item progress::-webkit-progress-value { background:linear-gradient(90deg,var(--primary),var(--cyan)); border-radius:6px }
+.overview-page .resource-item+ p { font-size:13px }
+.overview-page .readiness-item:first-child { border-bottom-color:var(--line-strong) }
+.overview-page .readiness-item:last-child { border:0 }
+.management-console .management-controls :is(button,input,select) { min-height:40px; margin:0 }
+@media(max-width:1050px) {
+  .overview-page .management-metrics { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+@media(max-width:720px) {
+  html.management-console body > main.page { padding-top:20px }
+  .management-console main.page > :is(.services-overview,.management-heading,.model-page-heading,.import-hero,.audit-page-heading,.mc-heading) { align-items:flex-start; flex-wrap:wrap; margin-bottom:14px }
+  .management-console main.page h1 + p { font-size:13px }
+  .management-console .management-panel { padding:15px }
+  .management-console .metric-tile { padding:14px; border-radius:11px }
+  .management-console .metric-tile span { font-size:12px }
+  .overview-page .management-metrics { gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .overview-page .metric-tile:last-child { grid-column:1/-1 }
+  .overview-page .management-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; width:100% }
+  .overview-page .management-controls label:first-child { grid-column:1/-1 }
+  .overview-page .management-controls input { width:100% }
+  .overview-page .management-controls select { min-width:0; width:100% }
+  .management-console :is(.panel-header,.management-controls) { flex-wrap:wrap }
+}
+@media(prefers-reduced-motion:reduce) {
+  .management-console *, .management-console *::before, .management-console *::after { transition-duration:0s !important; animation-duration:.01ms !important; animation-iteration-count:1 !important }
+}
+
+/* Console sign-in shares the saved palette without reserving a sidebar. */
+html.management-console body.login-page {
+  padding:64px 24px; background:radial-gradient(ellipse at 25% 45%,color-mix(in srgb,var(--primary) 17%,transparent),transparent 58%),var(--bg)
+}
+.management-console .login-page::before {
+  inset:0; transform:none; background:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+  background-size:48px 48px; mask-image:radial-gradient(ellipse at 35% 48%,black,transparent 72%); opacity:.6
+}
+.management-console .login-page::after { display:none }
+.management-console .login-intro { padding:0 }
+.management-console .compute-stack { display:block; width:min(100%,480px); margin:0 0 20px -20px; filter:drop-shadow(0 10px 24px #215aff3b) }
+.management-console .login-intro h2 { margin:16px 0; font-size:clamp(36px,3.6vw,54px); color:var(--text); line-height:1.28; font-weight:680 }
+.management-console .login-intro h2 em { color:var(--accent) }
+.management-console .login-intro .access-intro-kicker { color:var(--cyan) }
+.management-console .login-intro .access-intro-kicker span { background:var(--cyan); box-shadow:none }
+.management-console .login-intro > p:not(.access-intro-kicker) { color:var(--muted); margin:0 }
+.management-console .login-card { background:var(--surface); border-color:var(--line-strong); box-shadow:0 24px 74px #07173726; border-radius:20px; backdrop-filter:none }
+.management-console .login-card h1 { font-size:clamp(25px,2.25vw,32px); letter-spacing:-.04em }
+.management-console .login-card > p:not(.eyebrow) { font-size:14px; color:var(--muted) }
+.management-console .login-card > p.login-security-note { font-size:12px; line-height:1.8; border-color:var(--line) }
+.management-console .login-card .brand-mark { margin-bottom:24px; width:46px; height:46px }
+.password-control { position:relative }
+.management-console .password-control label { font-size:14px; color:var(--text) }
+.management-console #login-password { display:block; height:46px; width:100%; padding:0 48px 0 12px; margin-top:9px; font-size:16px }
+#password-toggle { display:grid; place-items:center; position:absolute; right:2px; bottom:2px; width:42px; height:42px; background:none; border:none; color:var(--muted); border-radius:7px }
+#password-toggle:hover { background:var(--surface-soft); color:var(--accent) }
+#password-toggle[aria-pressed=false] .hide-eye { display:none }
+@media(max-width:890px) {
+  .management-console .login-shell { display:block; width:min(440px,100%) }
+  .management-console .login-intro { display:none }
+}
+@media(max-width:520px) {
+  html.management-console body.login-page { padding:64px 14px 24px }
+}
+.management-console #mcp-json-input { background:var(--field); color:var(--text); border-color:var(--line-strong) }
+.management-console #mcp-json-input::placeholder { color:var(--muted); opacity:1 }
+.management-console .mc-row :is(.mc-sub,.mc-status) { color:var(--muted) }
+.management-console #external-message:empty { display:none }
+.management-console #external-message:not(:empty) { color:var(--text); background:var(--surface-strong); padding:12px 15px; border-radius:10px }
+.management-console .external-key-dialog { color:var(--text); background:var(--surface); border-color:var(--line-strong) }
+.management-console .external-table-scroll { scrollbar-color:var(--line-strong) transparent }
+.management-console :is(#external-list,#users-list)[aria-busy=true]::before {
+  content:""; display:block; margin:6px 0 12px; height:3px;
+  background:linear-gradient(90deg,var(--line),var(--accent),var(--line)); border-radius:6px
+}
+.management-console :is(.trace-run-prompt,.trace-run-item-meta code,.trace-step-meta,.trace-step-meta code,.trace-turn-prompt,.trace-flow-copy em,.trace-step .trace-step-text) { color:var(--muted) }
+.management-console .management-header .mobile-nav-account { border-color:var(--line) }
+.management-console .management-header .mobile-nav-identity { background:var(--surface-strong); border-color:var(--line) }
+.management-console :is(.trace-step-marker,.trace-flow-icon) { box-shadow:none }
+.management-console .management-header .auth-account > a[aria-current] { background:var(--tint); color:var(--accent) }
+@media(max-width:650px) {
+  .management-console .trace-heading { flex-wrap:wrap; gap:10px }
+  .management-console .trace-heading .trace-heading-actions { flex-shrink:0 }
+  .management-console .mcp-method-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+  .management-console .mcp-method-tab { padding:6px 3px; white-space:normal; flex-wrap:wrap; height:100%; font-size:12px }
+  .management-console .mcp-method-tab span { display:none }
+  .management-console .external-tabs button { padding-inline:8px; font-size:13px }
+  .management-console .service-summary article { flex-direction:column; padding:13px 6px; gap:8px; text-align:center }
+  .management-console .service-summary small { font-size:12px; overflow-wrap:anywhere }
+  .management-console .services-overview-actions .button { font-size:13px; line-height:1.4; padding:7px 10px; min-height:38px; height:auto }
+}
+html.management-console .scheduler-limit-card :is(#scheduler-user-limit, #scheduler-global-limit) {
+  border-color: var(--muted);
+}

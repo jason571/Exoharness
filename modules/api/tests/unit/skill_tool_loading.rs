@@ -156,3 +156,73 @@ async fn combined_loading_preserves_existing_tools_and_independent_outputs_in_a_
     assert_eq!(f.upstream.requests.lock().unwrap().len(), 4);
     close(f).await;
 }
+
+#[tokio::test]
+async fn adding_a_tool_does_not_unload_a_sibling_in_the_same_model_response() {
+    let mut batch = tool("activate_tools", json!({"names":["workspace_read"]}));
+    let mut sibling = render("kept.txt")["choices"][0]["message"]["tool_calls"][0].clone();
+    sibling["id"] = json!("render-existing");
+    batch["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .push(sibling);
+    let f = fixture(
+        vec![
+            tool("activate_tools", json!({"names":["sandbox_run"]})),
+            batch,
+            answer(),
+        ],
+        true,
+    )
+    .await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    let selection = invocation(&f, &session, &run, 2).await;
+    assert!(selection.intent.arguments.get("mode").is_none());
+    let actual = selection.result.unwrap();
+    assert_eq!(actual["mode"], "add");
+    assert_eq!(actual["loaded"], json!(["sandbox_run", "workspace_read"]));
+    assert_eq!(f.upstream.requests.lock().unwrap().len(), 3);
+    close(f).await;
+}
+
+#[tokio::test]
+async fn redundant_subset_after_skill_read_keeps_entry_and_table_rows_for_final_answer() {
+    let csv = "period,value\n2023,27.721\n2024,29.185\n";
+    let code = format!(
+        "from pathlib import Path\nPath('final.csv').write_text({csv:?})\nPath('large.tsv').write_text('a' * 5000)\n"
+    );
+    let f = fixture(
+        vec![
+            tool(
+                "read_skill",
+                json!({"id":SKILL,"load_tools":["sandbox_run","workspace_read"]}),
+            ),
+            tool("activate_tools", json!({"names":["workspace_read"]})),
+            tool(
+                "sandbox_run",
+                json!({"runtime":"python","entrypoint":"generate.py","files":{"generate.py":code},
+            "output_files":["final.csv","large.tsv"]}),
+            ),
+            answer(),
+        ],
+        true,
+    )
+    .await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    let selection = invocation(&f, &session, &run, 2).await.result.unwrap();
+    assert_eq!(selection["mode"], "add");
+    let saved = invocation(&f, &session, &run, 3).await.result.unwrap();
+    assert_eq!(saved["published_tables"].as_array().unwrap().len(), 1);
+    let table = &saved["published_tables"][0];
+    assert_eq!(table["text"], csv);
+    assert_eq!(table["sha256"], saved["artifacts"][0]["sha256"]);
+    assert_eq!(saved["artifacts"][1]["size_bytes"], 5000);
+    {
+        let requests = f.upstream.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests[3]["messages"].to_string().contains("2024,29.185"));
+    }
+    close(f).await;
+}

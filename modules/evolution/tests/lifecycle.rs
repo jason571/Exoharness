@@ -14,6 +14,9 @@ fn suite(review: bool) -> Suite {
     Suite::parse(json!({"version":1,"id":"evolution_fixture","tasks":[
     {"id":"train_task","group":"pricing","split":"train","turns":["Compute training amount"],"checks":[{"kind":"json_equals","fields":{"amount":42}}]},
     {"id":"validation_task","group":"pricing","split":"validation","turns":["Compute validation amount"],"checks":[{"kind":"json_equals","fields":{"amount":42}}],"review_required":review},
+    {"id":"validation_extra","group":"pricing","split":"validation","turns":["Check another validation order"],"checks":[{"kind":"json_equals","fields":{"amount":42}}],"review_required":review},
+    {"id":"test_extra","group":"pricing","split":"test","turns":["Check another held-out order"],"checks":[{"kind":"json_equals","fields":{"amount":42}}],"review_required":review},
+    {"id":"control","group":"other","split":"regression","turns":["Independent regression"],"checks":[{"kind":"json_equals","fields":{"product":312}}]},
     {"id":"test_task","group":"pricing","split":"test","turns":["Compute test amount"],"checks":[{"kind":"json_equals","fields":{"amount":42}}],"review_required":review}
 ]})).unwrap()
 }
@@ -158,8 +161,12 @@ async fn full_lifecycle_publishes_only_measured_improvement_and_resumes() {
     let root = temp.path().join("campaign");
     let controller =
         Controller::new(&p, &s, &baseline, &canary, &management, &root, None, None).unwrap();
+    let staged=controller.run_with_publication(false).await.unwrap();
+    assert_eq!(staged["phase"],"validated");
+    assert_eq!(prod.state.lock().unwrap().imports,0);
     let state = controller.run().await.unwrap();
     assert_eq!(state["phase"], "published");
+    assert_eq!(a.state.lock().unwrap().evaluation_modes[0], "text_only");
     assert_eq!(prod.state.lock().unwrap().imports, 1);
     assert_eq!(
         state["charges"]
@@ -168,7 +175,7 @@ async fn full_lifecycle_publishes_only_measured_improvement_and_resumes() {
             .values()
             .map(|v| v.as_u64().unwrap())
             .sum::<u64>(),
-        617
+        1526
     );
     let before = a.state.lock().unwrap().turns + b.state.lock().unwrap().turns;
     assert_eq!(controller.run().await.unwrap()["phase"], "published");
@@ -286,13 +293,15 @@ async fn fewshot_repairs_from_training_only_and_accounts_for_every_attempt() {
     assert_eq!(state["rounds"][0]["reason"], "train_feedback");
     assert_eq!(
         exoharness_benchmark::campaign::charges(&state).unwrap(),
-        628
+        1537
     );
     assert!(!root.join("round-0-validation").exists());
     assert!(root.join("round-1-test").exists());
     let calls = &a.state.lock().unwrap().learner_prompts;
     assert_eq!(calls.len(), 2);
     assert!(calls[1].contains("\\\"amount\\\":41"));
+    assert!(calls[1].contains("TRAINING REPAIR"));
+    assert!(!calls[0].contains("TRAINING REPAIR"));
     for prompt in calls {
         assert!(prompt.contains("Compute training amount"));
         assert!(!prompt.contains("Compute validation amount"));
@@ -348,8 +357,8 @@ async fn review_resume_is_bound_to_saved_evidence_and_never_reexecutes_validatio
         );
     }
     assert_eq!(prod.state.lock().unwrap().imports, 1);
-    assert_eq!(a.state.lock().unwrap().turns, 7);
-    assert_eq!(b.state.lock().unwrap().turns, 7);
+    assert_eq!(a.state.lock().unwrap().turns, 16);
+    assert_eq!(b.state.lock().unwrap().turns, 16);
 }
 
 #[tokio::test]
@@ -466,18 +475,13 @@ async fn monitor_uses_exact_revision_excludes_cancellation_and_only_suspends_its
         ledger.save().unwrap();
         {
             let mut state = f.state.lock().unwrap();
-            state.trace_sessions =
-                vec![json!({"id":"session-owned","owner_user_id":"approved_owner"})];
             for (id, status, revision) in [
                 ("r1", "failed", 1),
                 ("r2", "succeeded", 1),
                 ("r3", "cancelled", 1),
                 ("r4", "failed", 99),
             ] {
-                state
-                    .trace_runs
-                    .push(json!({"id":id,"status":status,"created_at":1}));
-                state.trace_records.insert(id.into(),json!({"run":{"id":id,"status":status},"model_calls":[{"usage_reported":true,"usage":{"input_tokens":1,"output_tokens":1}}],"invocations":[{"tool_name":"read_skill","arguments":{"id":p.skill_id()},"result":{"revision":revision}}]}));
+                state.trace_runs.push(sample(&p, id, status, revision, 1));
             }
             if tamper {
                 state.record["source_digest"] = json!("b".repeat(64));
@@ -518,9 +522,11 @@ async fn published_queue_does_not_restart_evaluation_and_budget_identity_is_immu
     let queue = temp.path().join("queue");
     let root = temp.path().join("queue-state");
     evidence::write(&queue.join("job.json"),&json!({"version":1,"id":"native_campaign","policy":policyfile,"suite":suitefile,"baseline_auth":ap,"canary_auth":bp,"publication_auth":pp,"input_root":temp.path()})).unwrap();
+    evidence::write(&queue.join("aaa.json"), &json!({"version":0})).unwrap();
     let first = exoharness_evolution::queue::tick(&queue, &root, 100000)
         .await
         .unwrap();
+    assert_eq!(first["invalid_jobs"].as_object().unwrap().len(), 1);
     assert_eq!(first["jobs"]["native_campaign"]["phase"], "published");
     drop(a);
     drop(b);
@@ -617,10 +623,16 @@ async fn workflow_publication_requires_matching_resource_receipts_and_exports_im
         let state = c.run().await.unwrap();
         assert_eq!(
             state["phase"],
-            if missing { "unchanged" } else { "published" }
+            if missing { "unchanged" } else { "validated" }
         );
-        assert_eq!(prod.state.lock().unwrap().imports, u64::from(!missing));
+        assert_eq!(prod.state.lock().unwrap().imports, 0);
         if !missing {
+            assert_eq!(
+                state["manual_review_required"],
+                "insufficient_distinct_tasks_or_missing_regression"
+            );
+            assert_eq!(c.publish().await.unwrap()["phase"], "published");
+            assert_eq!(prod.state.lock().unwrap().imports, 1);
             let snapshot = c.production.snapshot().await.unwrap().unwrap();
             package::validate_inventory(&snapshot).unwrap();
             assert!(
@@ -629,5 +641,365 @@ async fn workflow_publication_requires_matching_resource_receipts_and_exports_im
                     .contains_key("resource-index.json")
             );
         }
+    }
+}
+
+#[test]
+fn task_cost_regression_cannot_be_hidden_by_overall_gain() {
+    use exoharness_benchmark::metrics::{Retention, retain};
+    let mut rows = vec![];
+    for (task, x, y) in [("A", 10000, 30000), ("B", 80000, 10000)] {
+        for (mode, n) in [("base", x), ("candidate", y)] {
+            for a in 0..3 {
+                rows.push(json!({"task_id":task,"mode":mode,"attempt":a,"tokens":n,"run_ids":[format!("{mode}-{task}-{a}")],"delivered":true,"state":"succeeded","runtime_fingerprint":"same"}))
+            }
+        }
+    }
+    let q = retain(
+        &rows,
+        Retention {
+            tasks: &["A".into(), "B".into()],
+            repeats: 3,
+            learning_tokens: Some(3000),
+            min_savings: 0.05,
+            runtimes: None,
+        },
+    );
+    assert_eq!(q["retain"], false);
+    assert!(
+        q["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("task_cost_regression"))
+    );
+    assert_eq!(q["breakdown"]["tasks"]["A"]["cost_regression"], true);
+    assert_eq!(q["breakdown"]["tasks"]["B"]["cost_regression"], false);
+}
+#[test]
+fn resource_match_needs_prior_root_and_same_run_before_business_execution() {
+    let s = suite(false);
+    let p = policy(&s, &"a".repeat(64), false);
+    let res = json!({"id":"lesson","path":"references/experience-1.md","sha256":"c".repeat(64)});
+    let index = json!({"resources":[res]});
+    let root = json!({"id":p.skill_id(),"revision":2,"run_id":"r1","turn":1,"position":0,"path":"SKILL.md"});
+    let one = json!({"id":p.skill_id(),"revision":2,"run_id":"r1","turn":1,"position":1,"path":"resource-index.json","resources":[res]});
+    let failures = |o: &Value| {
+        exoharness_evolution::evaluation::reuse_failures(&p, o, &json!(2), Some(&index)).unwrap()
+    };
+    let mut outcome = json!({"run_ids":["r1","r2"],"first_action":2,"skill_reads":[one],"skill_resource_reads":[one]});
+    assert!(failures(&outcome).contains("experience_not_read_in_every_candidate_attempt"));
+    outcome["skill_reads"] = json!([root, one]);
+    assert!(failures(&outcome).is_empty());
+    outcome["first_action"] = json!(1);
+    assert!(failures(&outcome).contains("matching_experience_resources_not_read"));
+    outcome["first_action"] = json!(2);
+    outcome["skill_resource_reads"][0]["run_id"] = json!("r2");
+    outcome["skill_resource_reads"][0]["turn"] = json!(2);
+    assert!(failures(&outcome).contains("matching_experience_resources_not_read"));
+    outcome["skill_resource_reads"] = json!([one]);
+    outcome["skill_resource_reads"][0]["resources"][0]["sha256"] = json!("0".repeat(64));
+    assert!(failures(&outcome).contains("matching_experience_resources_not_read"));
+}
+#[tokio::test]
+async fn shared_management_or_package_storage_blocks_import_before_any_write() {
+    let s = suite(false);
+    let a = support::Fixture::start(100, experience(&s)).await;
+    let b = support::Fixture::start(1, experience(&s)).await;
+    let prod = support::Fixture::start(100, experience(&s)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let ap = tmp.path().join("a.json");
+    let bp = tmp.path().join("b.json");
+    let pp = tmp.path().join("p.json");
+    let auth = a.auth(&ap);
+    let mut b_auth = b.auth(&bp);
+    let prod_auth = prod.auth(&pp);
+    b_auth["management_origin"] = prod_auth["management_origin"].clone();
+    b_auth["portal_origin"] = json!(prod.origin.replace("127.0.0.1", "localhost"));
+    evidence::write(&bp, &b_auth).unwrap();
+    let p = policy(&s, auth["runtime_version"].as_str().unwrap(), false);
+    let base = Harness::new(&ap, 1000, 30).unwrap();
+    let canary = Harness::new(&bp, 1000, 30).unwrap();
+    let management = Management::new(&pp).unwrap();
+    assert!(
+        exoharness_evolution::evaluation::check_environment(&p, &base, &canary, &management)
+            .await
+            .is_err()
+    );
+    let root = tmp.path().join("campaign");
+    let controller =
+        Controller::new(&p, &s, &base, &canary, &management, &root, None, None).unwrap();
+    assert!(controller.run().await.is_err());
+    b.auth(&bp);
+    b.state.lock().unwrap().shared_package =
+        Some(format!("p{}", prod.state.lock().unwrap().namespace));
+    let canary = Harness::new(&bp, 1000, 30).unwrap();
+    assert!(
+        exoharness_evolution::evaluation::check_environment(&p, &base, &canary, &management)
+            .await
+            .is_err()
+    );
+    assert_eq!(prod.state.lock().unwrap().imports, 0);
+    assert_eq!(b.state.lock().unwrap().imports, 0);
+}
+#[test]
+fn unresolved_run_is_not_verified_training_evidence() {
+    let fixture = std::path::Path::new("../../scripts/tests/fixtures/rust-evaluation")
+        .canonicalize()
+        .unwrap();
+    let golden = evidence::read(&fixture.join("workflow.json")).unwrap();
+    let s = Suite::parse(golden["suite"].clone()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("evidence");
+    let read = |f: &str| evidence::read(&fixture.join("training-evidence").join(f)).unwrap();
+    let mut tr = read("sample/trace-0.json");
+    tr["invocations"].as_array_mut().unwrap().push(json!({"tool_name":"render","status":"outcome_unknown","outcome_status":null,"result":null}));
+    let mut m = read("manifest.json");
+    m["samples"][0]["trace_sha256"][0] = json!(digest(&tr));
+    for f in [
+        "sample/execution.json",
+        "sample/session.json",
+        "sample/outcome.json",
+    ] {
+        evidence::write(&root.join(f), &read(f)).unwrap()
+    }
+    evidence::write(&root.join("sample/trace-0.json"), &tr).unwrap();
+    evidence::write(&root.join("manifest.json"), &m).unwrap();
+    assert!(Trajectories::load(Some(&root), &s, "pricing", None).is_err());
+}
+
+fn sample(p: &Policy, id: &str, status: &str, revision: u64, time: u64) -> Value {
+    json!({"id":id,"status":status,"finished_at":time,"has_output":status=="succeeded","model_calls":[{"usage_reported":true,"usage":{"input_tokens":1,"output_tokens":1}}],"steps":[{"tool":"read_skill","skill":p.skill_id(),"revision":revision,"valid":true,"path":"SKILL.md","state":"completed","outcome":"success"}]})
+}
+
+#[tokio::test]
+async fn pilot_excludes_previous_samples_waits_and_rejects_failures() {
+    for reject in [true, false] {
+        let s = suite(false);
+        let a = support::Fixture::start(100, experience(&s)).await;
+        let b = support::Fixture::start(1, experience(&s)).await;
+        let prod = support::Fixture::start(100, experience(&s)).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let auth = a.auth(&dir.join("a.json"));
+        b.auth(&dir.join("b.json"));
+        prod.auth(&dir.join("p.json"));
+        let mut v = policy(&s, auth["runtime_version"].as_str().unwrap(), true)
+            .value()
+            .clone();
+        v["pilot_samples"] = json!(2);
+        v["pilot_user_ids"] = json!(["exo_eval_pilot"]);
+        let p = Policy::parse(v).unwrap();
+        let a = Harness::new(&dir.join("a.json"), 1000, 30).unwrap();
+        let canary = Harness::new(&dir.join("b.json"), 1000, 30).unwrap();
+        let target = Management::new(&dir.join("p.json")).unwrap();
+        let c = Controller::new(
+            &p,
+            &s,
+            &a,
+            &canary,
+            &target,
+            &dir.join("campaign"),
+            None,
+            None,
+        )
+        .unwrap();
+        let start = c.run().await.unwrap();
+        assert_eq!(start["phase"], "pilot");
+        let t = start["pilot_publication"]["observed_after"]
+            .as_u64()
+            .unwrap();
+        let rev = start["pilot_publication"]["revision"].as_u64().unwrap();
+        b.state.lock().unwrap().trace_runs = vec![
+            sample(&p, "old", "failed", rev, t - 1),
+            sample(&p, "a", "succeeded", rev, t + 1),
+        ];
+        assert_eq!(c.run().await.unwrap()["pilot_report"]["samples"], 1);
+        assert_eq!(c.run().await.unwrap()["pilot_report"]["samples"], 1);
+        assert_eq!(prod.state.lock().unwrap().imports, 0);
+        b.state.lock().unwrap().trace_runs.push(sample(
+            &p,
+            "b",
+            if reject { "failed" } else { "succeeded" },
+            rev,
+            t + 2,
+        ));
+        let phase = c.run().await.unwrap()["phase"].clone();
+        assert_eq!(
+            phase,
+            if reject {
+                "pilot_rejected"
+            } else {
+                "published"
+            }
+        );
+        assert_eq!(prod.state.lock().unwrap().imports, u64::from(!reject));
+    }
+}
+#[tokio::test]
+async fn incremental_collection_classifies_without_leaking_content_and_rolls_back_once() {
+    let s = suite(false);
+    let f = support::Fixture::start(100, experience(&s)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = &tmp.path().join("revert");
+    evidence::private_dir(root).unwrap();
+    let ap = root.join("auth.json");
+    let auth = f.auth(&ap);
+    let mut v = policy(&s, auth["runtime_version"].as_str().unwrap(), true)
+        .value()
+        .clone();
+    v["monitor_user_ids"] = json!(["approved_owner"]);
+    v["monitor_min_samples"] = json!(2);
+    v["auto_suspend"] = json!(true);
+    v["auto_rollback"] = json!(true);
+    let p = Policy::parse(v).unwrap();
+    let client = Management::new(&ap).unwrap();
+    let publisher = Publisher::new(&client, &p);
+    let old = package::compile(
+        &p,
+        &s,
+        &experience(&s),
+        "round-0",
+        &[],
+        &Trajectories::default(),
+    )
+    .unwrap();
+    let new = package::compile(
+        &p,
+        &s,
+        &experience(&s),
+        "round-1",
+        &[],
+        &Trajectories::default(),
+    )
+    .unwrap();
+    let first = publisher
+        .publish(&old, &root.join("first"), &Value::Null)
+        .await
+        .unwrap();
+    let second = publisher
+        .publish(&new, &root.join("second"), &first["revision"])
+        .await
+        .unwrap();
+    let rev = second["revision"].as_u64().unwrap();
+    let mut ledger =
+        exoharness_evolution::ledger::Ledger::open(root, json!({"fixture":true})).unwrap();
+    evidence::write(&root.join("incumbent-package.json"), &old).unwrap();
+    ledger.state["incumbent_enabled"] = json!(true);
+    ledger.state["incumbent_digest"] = first["identity"]["source_digest"].clone();
+    ledger.state["publications"] = json!([second]);
+    ledger.save().unwrap();
+    let mut rows = vec![];
+    for i in 0..102 {
+        let mut row = sample(
+            &p,
+            &format!("run{i:03}"),
+            if i < 100 { "succeeded" } else { "failed" },
+            rev,
+            5,
+        );
+        if i < 100 {
+            row["steps"][0]["state"] = json!("outcome_unknown");
+            row["steps"][0]["valid"] = json!(false);
+        }
+        row["private"] = json!("sensitive");
+        rows.push(row);
+    }
+    f.state.lock().unwrap().trace_runs = rows;
+    for n in [100, 2, 0] {
+        let out = exoharness_evolution::observation::collect(&client, &p, root)
+            .await
+            .unwrap();
+        assert_eq!(out["processed"], n);
+        assert_eq!(out["counts"]["unresolved"], 100);
+        assert_eq!(out["review_patterns"], 0);
+    }
+    let checkpoint = evidence::read(&root.join("observation/checkpoint.json")).unwrap();
+    assert!(!checkpoint.to_string().contains("sensitive"));
+    assert_eq!(
+        exoharness_evolution::monitor::observe(&publisher, &mut ledger)
+            .await
+            .unwrap()["samples"],
+        0
+    );
+    for _ in 0..2 {
+        let report = exoharness_evolution::monitor::observe(&publisher, &mut ledger)
+            .await
+            .unwrap();
+        assert_eq!(report["restored_revision"], 3);
+    }
+    let state = f.state.lock().unwrap();
+    assert_eq!(state.imports, 3);
+    assert_eq!(
+        state.record["source_digest"],
+        first["identity"]["source_digest"]
+    );
+}
+#[test]
+fn events_are_diagnostic_signals_only() {
+    use exoharness_evolution::observation::summarize;
+    let p = policy(&suite(false), &"a".repeat(64), false);
+    for (flag, class) in [
+        ("denied", "permission"),
+        ("outage", "outage"),
+        ("repeat", "repeated_call"),
+        ("invalid", "repeated_correction"),
+    ] {
+        let mut row = sample(&p, "r", "succeeded", 1, 1);
+        row["steps"][0][flag] = json!(true);
+        row["steps"] = json!([row["steps"][0], row["steps"][0]]);
+        assert_eq!(summarize(&row, 100).unwrap()["class"], class);
+    }
+}
+
+#[test]
+fn independent_source_families_and_normalized_holdouts() {
+    let s = suite(false);
+    let mut revised = s.value().clone();
+    revised["tasks"][0]["source_family"] = json!("doc_x");
+    revised["tasks"][1]["source_family"] = json!("doc_x");
+    assert!(Suite::parse(revised).is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("keys");
+    consume_holdout(&dir, &s, "pricing", "a").unwrap();
+    let mut changed = s.value().clone();
+    changed["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|t| t["id"] != "test_extra");
+    changed["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["id"] == "test_task")
+        .unwrap()["turns"] = json!([" COMPUTE    test AMOUNT "]);
+    assert!(consume_holdout(&dir, &Suite::parse(changed).unwrap(), "pricing", "b").is_err());
+}
+#[test]
+fn dispatch_regression_only_in_final_partition() {
+    let s = Suite::parse(
+        serde_json::from_str(include_str!(
+            "../../../scripts/tests/fixtures/rust-evaluation/dispatch-policy.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    for phase in ["validation", "test"] {
+        let subset = exoharness_evolution::evaluation::phase_suite(&s, "dispatch", phase).unwrap();
+        assert_eq!(
+            subset
+                .tasks()
+                .iter()
+                .filter(|t| t["split"] == "regression")
+                .count(),
+            usize::from(phase == "test")
+        );
+        assert_eq!(
+            subset
+                .tasks()
+                .iter()
+                .filter(|t| t["split"] == "test")
+                .count(),
+            2
+        );
     }
 }

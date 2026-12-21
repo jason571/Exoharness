@@ -16,7 +16,7 @@ const server = createServer(async (req, res) => {
       res.end(component);
     } else if (req.url?.startsWith('/assets/')) {
       const name = req.url.slice('/assets/'.length);
-      if (!['i18n.js', 'styles.css'].includes(name)) { res.writeHead(404).end(); return; }
+      if (!['i18n.js', 'styles.css', 'portal.css'].includes(name)) { res.writeHead(404).end(); return; }
       res.setHeader('content-type', name.endsWith('.css') ? 'text/css' : 'text/javascript');
       res.end(await readFile(resolve(root, 'web', name)));
     } else if (req.url === '/chat') {

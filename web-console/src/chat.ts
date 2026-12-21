@@ -36,8 +36,7 @@ hljs.registerAliases(["html"], { languageName: "xml" });
 marked.setOptions({ gfm: true, breaks: true });
 
 type ApiAttachment =
-  | { type: "image"; name: string; mime_type: string; data: string }
-  | { type: "audio"; name: string; mime_type: string; data: string }
+  | { type: "image" | "video" | "audio"; name: string; mime_type: string; size: number }
   | { type: "text"; name: string; mime_type: string; content: string }
   | { type: "file"; name: string; mime_type: string; size: number };
 
@@ -51,6 +50,7 @@ interface LocalAttachment {
   kind: AttachmentKind;
   objectUrl?: string;
   text?: string;
+  file?: File;
   base64?: string;
 }
 
@@ -107,7 +107,7 @@ type ChatStreamEvent =
   | { type: "complete"; response: ChatResult }
   | { type: "error"; message: string; public_notice?: { code: string } }
   | { type: "failed"; status: string; message: string; public_notice?: { code: string }; artifacts?: ChatArtifact[]; response?: ChatResult }
-  | { type: "cancelled"; status: string; message: string }
+  | { type: "cancelled"; status: string; message: string; artifacts?: ChatArtifact[]; response?: ChatResult }
   | { type: "recoverable"; status: string; message: string };
 
 interface ExecutionSession {
@@ -152,11 +152,12 @@ interface ExecutionNotice {
 }
 
 interface PersistedAttachment {
-  type: "image" | "audio" | "text" | "file";
+  type: "image" | "video" | "audio" | "text" | "file";
   name: string;
   mime_type: string;
   size: number;
   content?: string;
+  url?: string | null;
   attachment_id?: string | null;
   sha256?: string | null;
   download_url?: string | null;
@@ -258,8 +259,9 @@ function mountPortalSettings(): void {
     if (event.key === "Escape" && !workspace.hidden) { event.preventDefault(); close(); }
   });
   window.addEventListener("message", (event) => {
-    if (event.origin === window.location.origin && event.source === frame.contentWindow &&
-        event.data?.type === "exoharness:close-settings") close();
+    if (event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === "exoharness:close-settings") close();
+    if (event.data?.type === "exoharness:assistant-changed") void guarded(loadDefaultAgentProfile)(event);
   });
 }
 
@@ -380,7 +382,9 @@ async function api<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
   const { body, ...requestOptions } = options;
   const init: RequestInit = { ...requestOptions, headers: { ...(options.headers || {}) } };
   if (body !== undefined) {
-    if (typeof body !== "string") {
+    if (body instanceof FormData) {
+      init.body = body;
+    } else if (typeof body !== "string") {
       (init.headers as Record<string, string>)["content-type"] = "application/json";
       init.body = JSON.stringify(body);
     } else {
@@ -401,7 +405,7 @@ async function api<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
       : null;
     const code = typeof payload === "object" && payload && "error" in payload
       ? (payload as { error?: { code?: string } }).error?.code : undefined;
-    throw Object.assign(new Error(message || `${response.status} ${response.statusText}`), { code });
+    throw Object.assign(new Error(message || `${response.status} ${response.statusText}`), { code, status: response.status });
   }
   return payload as T;
 }
@@ -448,7 +452,7 @@ function renderAgentAvatar(target: HTMLElement, profile: PublicAgentProfile | nu
   target.classList.remove("has-image");
   if (profile?.avatar?.asset_id) {
     const image = element("img");
-    image.src = `/v1/agent-assets/${encodeURIComponent(profile.avatar.asset_id)}`;
+    image.src = `/v1/agent-assets/${encodeURIComponent(profile.avatar.asset_id)}?preview=1`;
     image.alt = profile.display_name;
     image.loading = "lazy";
     image.addEventListener("error", () => {
@@ -958,7 +962,7 @@ function renderAttachment(container: HTMLElement, attachment: LocalAttachment): 
     video.src = attachment.objectUrl;
     video.controls = true;
     video.preload = "metadata";
-    card.append(video, element("small", "attachment-boundary", "视频仅在本地预览，二进制未发送给模型"));
+    card.append(video);
   } else if (attachment.kind === "audio" && attachment.objectUrl) {
     const audio = element("audio");
     audio.src = attachment.objectUrl;
@@ -1425,16 +1429,18 @@ async function startTurn(
   prompt: string,
   attachments: LocalAttachment[],
 ): Promise<StartedRun> {
-  return api<StartedRun>(`/v1/sessions/${encodeURIComponent(sessionId)}/turns`, {
-    method: "POST",
-    body: {
-      model: null,
-      prompt,
-      attachments: attachments.map(attachmentPayload),
-      capability_ids: [],
-      actor: "web-console",
-    },
-  });
+  const metadata = { model: null, prompt, attachments: attachments.map(attachmentPayload),
+    capability_ids: [], actor: "web-console" };
+  let body: FormData | typeof metadata = metadata;
+  if (attachments.some(a => a.file)) {
+    const form = new FormData();
+    form.append("metadata", JSON.stringify(metadata));
+    attachments.forEach((a, index) => {
+      if (a.file) form.append("file_" + index, a.file, a.name);
+    });
+    body = form;
+  }
+  return api<StartedRun>(`/v1/sessions/${encodeURIComponent(sessionId)}/turns`, { method: "POST", body });
 }
 
 function applyRunEvent(
@@ -1517,6 +1523,7 @@ function followRun(runId: string, streaming: StreamingMessage): Promise<ChatResu
         } else if (event.type === "cancelled") {
           closeRunStream(runId);
           streaming.message.remove();
+          renderSavedOutputs(event.artifacts || event.response?.artifacts || []);
           renderRunStatus(runId, "cancelled", "运行已停止。此前完成的消息和事件已经保留。");
           resolve(null);
         } else if (event.type === "recoverable") {
@@ -1543,8 +1550,11 @@ function extension(name: string): string {
 }
 
 function normalizedMime(file: File): string {
-  if (file.type) return file.type.toLowerCase();
   const ext = extension(file.name);
+  if (ext === "mp4" || ext === "webm") return "video/" + ext;
+  if (file.type && file.type !== "application/octet-stream") return file.type.toLowerCase();
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (IMAGE_MIMES.has("image/" + ext)) return "image/" + ext;
   if (ext === "html" || ext === "htm") return "text/html";
   if (ext === "md" || ext === "markdown") return "text/markdown";
   if (ext === "json" || ext === "jsonl") return "application/json";
@@ -1586,13 +1596,16 @@ async function createAttachment(file: File): Promise<LocalAttachment> {
   };
   if (kind === "image") {
     if (file.size > MAX_IMAGE_BYTES) throw new Error(`${file.name} 超过图片 5 MiB 限制`);
-    attachment.base64 = await fileToBase64(file);
+    attachment.file = file;
     attachment.objectUrl = URL.createObjectURL(file);
   } else if (kind === "audio") {
     if (file.size > MAX_AUDIO_BYTES) throw new Error(`${file.name} 超过音频 32 MiB 限制`);
-    attachment.base64 = await fileToBase64(file);
+    attachment.file = file;
     attachment.objectUrl = URL.createObjectURL(file);
   } else if (kind === "video") {
+    if (!["mp4", "webm"].includes(extension(file.name))) throw new Error("请选择 MP4 或 WebM 视频。");
+    if (!file.size || file.size > 32 * 1024 * 1024) throw new Error("视频不能为空，单个视频最大 32 MiB。");
+    attachment.file = file;
     attachment.objectUrl = URL.createObjectURL(file);
   } else if (kind === "html" || kind === "text") {
     if (file.size > MAX_TEXT_BYTES) throw new Error(`${file.name} 超过文本附件 512 KiB 限制`);
@@ -1609,9 +1622,15 @@ async function createAttachment(file: File): Promise<LocalAttachment> {
 async function addFiles(files: File[]): Promise<void> {
   const available = MAX_ATTACHMENTS - state.pending.length;
   if (available <= 0) throw new Error(`一次最多添加 ${MAX_ATTACHMENTS} 个附件`);
-  for (const file of files.slice(0, available)) state.pending.push(await createAttachment(file));
+  const selected = files.slice(0, available);
+  const total = [...state.pending, ...selected].reduce((sum, file) => sum + file.size, 0);
+  if (total > 64 * 1024 * 1024) throw new Error("附件总大小不能超过 64 MiB。");
+  try {
+    for (const file of selected) state.pending.push(await createAttachment(file));
+  } finally {
+    renderPendingAttachments();
+  }
   if (files.length > available) showToast(`只添加了前 ${available} 个文件，一次最多 ${MAX_ATTACHMENTS} 个`, true);
-  renderPendingAttachments();
 }
 
 function renderPendingAttachments(): void {
@@ -1652,8 +1671,8 @@ function removePendingAttachment(id: string): void {
 }
 
 function attachmentPayload(attachment: LocalAttachment): ApiAttachment {
-  if (attachment.kind === "image" || attachment.kind === "audio") {
-    return { type: attachment.kind, name: attachment.name, mime_type: attachment.mimeType, data: attachment.base64 || "" };
+  if (attachment.kind === "image" || attachment.kind === "audio" || attachment.kind === "video") {
+    return { type: attachment.kind, name: attachment.name, mime_type: attachment.mimeType, size: attachment.size };
   }
   if (attachment.kind === "html" || attachment.kind === "text") {
     return { type: "text", name: attachment.name, mime_type: attachment.mimeType, content: attachment.text || "" };
@@ -1893,14 +1912,14 @@ async function runChat(event: SubmitEvent): Promise<void> {
 function persistedAttachment(attachment: PersistedAttachment): LocalAttachment {
   const kind: AttachmentKind = attachment.type === "text"
     ? (attachment.mime_type === "text/html" ? "html" : "text")
-    : attachment.type === "image" ? "image" : attachment.type === "audio" ? "audio" : "file";
+    : attachment.type;
   return {
     id: attachment.attachment_id || crypto.randomUUID(),
     name: attachment.name,
     mimeType: attachment.mime_type,
     size: attachment.size,
     kind,
-    objectUrl: attachment.download_url || undefined,
+    objectUrl: attachment.url || attachment.download_url || undefined,
     text: attachment.content,
   };
 }
@@ -2369,6 +2388,7 @@ function renderPersistedTurns(turns: PersistedTurn[], projectionOnly = false): v
         executionNotice(turn.response?.public_notice),
       );
     } else if (turn.run_status === "cancelled") {
+      renderSavedOutputs(turn.response?.artifacts || []);
       renderRunStatus(turn.run_id, "cancelled", "本次运行已停止。");
     }
   }
@@ -2385,7 +2405,7 @@ function createEmptyState(): HTMLElement {
   const kicker = element("p", "chat-empty-kicker", state.currentAgentProfile?.display_name || "EXOHARNESS AGENT");
   const heading = element("strong", "", PORTAL_MODE ? "今天想一起做什么？" : "有什么可以帮你？");
   const copy = element("p", "chat-empty-copy", PORTAL_MODE
-    ? "制作宣传视频、设计海报、创作音乐，或撰写文档与 PPT——告诉我你的主题和要求。"
+    ? "说说你的想法，或上传文件一起分析。"
     : speechInputHint());
   if (PORTAL_MODE) copy.dataset.staticCopy = "true";
   empty.append(mark, kicker, heading, copy);
@@ -2472,25 +2492,41 @@ function updateSendButton(): void {
 }
 
 async function bootstrapSessions(): Promise<void> {
-  await refreshSessions();
   const requested = new URL(window.location.href).searchParams.get("session");
-  const sessionId = requested && state.sessions.some((session) => session.id === requested)
-    ? requested
-    : null;
-  if (sessionId) await loadSession(sessionId);
-  else {
-    window.localStorage.removeItem("exoharness.session");
-    updateSessionLocation(null);
-    $("#conversation-status").textContent = "新会话 · 发送后持久保存";
+  const version = sessionLoadVersion;
+  await refreshSessions();
+  if (version !== sessionLoadVersion) return;
+  // The list contains only the newest 200 items. The detail endpoint checks
+  // ownership independently, so an older direct link needs no history scan.
+  if (requested && (state.sessions.some(session => session.id === requested)
+    || /^session-[0-9a-f]{32}$/.test(requested))) {
+    try {
+      await loadSession(requested);
+      return;
+    } catch (error) {
+      if (sessionLoadVersion !== version + 1) return;
+      if (!(error instanceof Error && "status" in error && (error.status === 403 || error.status === 404))) throw error;
+    }
   }
+  window.localStorage.removeItem("exoharness.session");
+  updateSessionLocation(null);
+  $("#conversation-status").textContent = "新会话 · 发送后持久保存";
 }
 
+let profileRequest = 0;
 async function loadDefaultAgentProfile(): Promise<void> {
-  state.defaultAgentProfile = await api<PublicAgentProfile | null>("/v1/agent-profile");
+  const request = ++profileRequest;
+  const profile = await api<PublicAgentProfile | null>("/v1/agent-profile");
+  if (request !== profileRequest) return;
+  state.defaultAgentProfile = profile;
   if (!state.currentSessionId) {
     state.currentAgentProfile = state.defaultAgentProfile;
     updateConversationIdentity();
-    resetConversationView();
+    // A role change must not discard draft attachments or a pending upload.
+    const messages = $("#chat-messages");
+    const empty = messages.querySelector(".chat-empty");
+    if (empty) empty.replaceWith(createEmptyState());
+    else if (!messages.childElementCount) messages.append(createEmptyState());
   }
 }
 
@@ -2523,11 +2559,29 @@ function guarded<T extends Event>(handler: (event: T) => Promise<void> | void): 
 
 const attachmentInput = $("#chat-attachments") as HTMLInputElement;
 attachmentInput.addEventListener("change", guarded(async () => {
-  await addFiles(Array.from(attachmentInput.files || []));
+  const files = Array.from(attachmentInput.files || []);
   attachmentInput.value = "";
+  await addFiles(files);
 }));
 
 const promptInput = $("#chat-prompt") as HTMLTextAreaElement;
+if (PORTAL_MODE) {
+  const examples = new Map([
+    ["slides", ["请为一年级小朋友制作一份介绍人工智能的 PPT，用生活中的例子讲解。", "Create a slide deck introducing AI to first graders with everyday examples."]],
+    ["poster", ["请设计一张以星空为主题的夏季音乐节海报，主色调为蓝紫色。", "Design a summer music festival poster with a starry sky in blue and violet."]],
+    ["music", ["请以西湖断桥的初雪为主题，创作一首有意境的女声流行歌曲。", "Write a pop song for a female vocalist about the first snow on West Lake."]],
+    ["data", ["请查询美国过去五年的 GDP，用图表展示变化趋势并注明数据来源。", "Chart US GDP over the last five years, describe the trend and cite the sources."]],
+  ]);
+  document.querySelectorAll<HTMLButtonElement>(".portal-starters button").forEach(button => {
+    button.addEventListener("click", () => {
+      const example = examples.get(button.dataset.example ?? "");
+      if (!example || promptInput.value || promptInput.disabled || promptInput.readOnly) return;
+      promptInput.value = example[document.documentElement.lang === "en" ? 1 : 0];
+      promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+      promptInput.focus();
+    });
+  });
+}
 const speechInput = mountSpeechInput({ input: promptInput, changed: () => { resizeComposer(); updateSendButton(); }, notify: showToast });
 void speechInput.initialize();
 promptInput.addEventListener("input", () => {
@@ -2639,8 +2693,7 @@ mountChatPet();
 mountPortalSettings();
 void checkService();
 void loadCatalog().catch((error) => showToast(error instanceof Error ? error.message : String(error), true));
-void loadDefaultAgentProfile()
-  .then(() => bootstrapSessions())
+void Promise.all([loadDefaultAgentProfile(), bootstrapSessions()])
   .catch((error) => showToast(error instanceof Error ? error.message : String(error), true));
 setManagementSessionDrawer(false);
 if (PORTAL_MODE) setPortalSidebarCollapsed(window.localStorage.getItem("exoharness.portal-sidebar-collapsed") === "true");

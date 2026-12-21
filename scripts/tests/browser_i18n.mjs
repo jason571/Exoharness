@@ -5,7 +5,12 @@ import { resolve } from 'node:path';
 import { browser, until } from './support/browser.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const pages = (await readdir(resolve(root, 'web'))).filter(name => name.endsWith('.html') && !name.startsWith('local-'));
+// The consent form is a standalone nonce-bearing template served by the
+// external authorization handler. It has no console language bundle.
+const consent = await readFile(resolve(root, 'web/external-authorization.html'), 'utf8');
+assert.match(consent, /nonce="%NONCE%"/);
+
+const pages = (await readdir(resolve(root, 'web'))).filter(name => name.endsWith('.html') && !name.startsWith('local-') && (name !== 'external-authorization.html' || consent.includes('/assets/i18n.js')));
 // Interface fixture: real markup and compiled language asset, without authentication/API side effects.
 const server = createServer(async (req, res) => {
   try {
@@ -60,6 +65,10 @@ try {
   await chrome.evaluate('document.querySelector("#event-button").click();document.querySelector("#dynamic-label").textContent="已完成";');
   await until(() => chrome.evaluate('document.querySelector("#dynamic-label").textContent === "Completed"'), 'dynamic status update');
   assert.equal(await chrome.evaluate('window.fixtureClicks'), 1);
+  // A promise may finish after observer delivery, before the pending subtree walk.
+  await chrome.evaluate(`document.querySelector("#language-fixture").insertAdjacentHTML("beforeend","<span id='async-title'></span>");
+    queueMicrotask(()=>document.querySelector("#async-title").textContent="新增应用");`);
+  await until(()=>chrome.evaluate('document.querySelector("#async-title").textContent==="Add application"'),'async form label');
   const dynamicCopy = [
     ['还没有资料。上传后，助理可在你的对话中检索并使用相关内容；这里用于查看和管理。', 'No documents yet. After uploading, your assistant can find and use relevant content in your conversations. View and manage your documents here.'],
     ['助理可在对话中检索并使用相关资料。', 'Your assistant can find and use relevant documents during chat.'],
@@ -100,7 +109,7 @@ try {
     ['相比上次请求：新增 2 项，移除 1 项，复用 3 项。逻辑输入可核验。 复用指日志存储去重，不代表模型没有接收或消耗 Token。 已记录 4 个上下文变换，可核验变换前后的来源。', 'Compared with the previous request: 2 added, 1 removed, 3 retained. Logical input is verifiable. Retention refers to journal deduplication, not avoided model input or tokens. 4 context transformations recorded with verifiable sources.'],
   ];
   await chrome.evaluate(`document.querySelector('#language-fixture').insertAdjacentHTML('beforeend','<div id="dynamic-management-copy"></div><div class="overview-task"><strong id="task-data">活跃任务</strong></div><div class="agent-list-copy"><span id="assistant-description">测试 API 连接</span></div><div class="model-item-title"><strong id="model-name">配置已保存</strong></div>');const target=document.querySelector('#dynamic-management-copy');for(const [source] of ${JSON.stringify(dynamicCopy)}){const label=document.createElement('span');label.textContent=source;target.append(label);}`);
-  await until(() => chrome.evaluate('document.querySelector("#dynamic-management-copy span")?.textContent === "Active tasks"'), 'asynchronously loaded management labels');
+  await until(() => chrome.evaluate('[...document.querySelectorAll("#dynamic-management-copy span")].some(el => el.textContent === "Active tasks")'), 'asynchronously loaded management labels');
   assert.deepEqual(await chrome.evaluate('[...document.querySelectorAll("#dynamic-management-copy span")].map(e=>e.textContent)'), dynamicCopy.map(([, expected])=>expected));
   assert.deepEqual(await chrome.evaluate('["task-data","assistant-description","model-name"].map(id=>document.getElementById(id).textContent)'), ['活跃任务','测试 API 连接','配置已保存'], 'UI words inside user-defined content remain untouched');
   await chrome.evaluate(`document.querySelector('#language-fixture').insertAdjacentHTML('beforeend','<div class="chat-pet-gallery-group"><h2 id="companion-group">团子</h2><button class="chat-pet-card"><strong id="companion-name">芽芽</strong><small id="companion-hint">头顶小芽的绿团子</small></button></div><span id="other-name">芽芽</span>');`);

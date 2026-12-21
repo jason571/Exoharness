@@ -185,6 +185,12 @@ pub async fn run() -> Result<(), String> {
     let model_runtime = host
         .service::<exoharness_model_runtime::ModelRuntime>()
         .map_err(|e| e.to_string())?;
+    let history_runtime = model_runtime.clone();
+    tokio::spawn(async move {
+        if history_runtime.history_provider().await.is_some() {
+            eprintln!("History encoder ready, dimensions=1024");
+        }
+    });
     let chat_tasks = host
         .service::<exoharness_api::ChatTasks>()
         .map_err(|e| e.to_string())?;
@@ -237,8 +243,52 @@ pub async fn run() -> Result<(), String> {
         port: config.portal.port(),
         stop: stop_rx.clone(),
     };
+    // Optional private endpoint for a separately managed workflow worker.
+    let mut external_workflows = None;
+    if let Some(path) = std::env::var_os("EXOHARNESS_WORKFLOW_CONFIG") {
+        match exoharness_api::WorkflowApplication::bind(path.as_ref()).await {
+            Ok((app, socket)) => {
+                let adapter = Arc::new(exoharness_api::WorkflowExecution::new(
+                    &app, &admin_state, assistants.clone(), models.clone(), model_runtime.clone(),
+                    chat_tasks.clone(), tool_runtime.clone(),
+                ));
+                external_workflows = Some(app.clone());
+                let state = portal_state.clone();
+                let router = adapter.router().route(
+                    "/restore",
+                    axum::routing::post(move || {
+                        let app = app.clone();
+                        let state = state.clone();
+                        async move {
+                            if app.restore(&state).await.is_ok() {
+                                axum::http::StatusCode::NO_CONTENT
+                            } else {
+                                axum::http::StatusCode::SERVICE_UNAVAILABLE
+                            }
+                        }
+                    }),
+                );
+                let mut stop = stop_rx.clone();
+                tokio::spawn(async move {
+                    let _ = axum::serve(socket, router)
+                        .with_graceful_shutdown(async move { let _ = stop.changed().await; })
+                        .await;
+                });
+            }
+            Err(error) => eprintln!("workflow adapter offline: {error}"),
+        }
+    }
     let mut admin_stop = stop_rx.clone();
     let mut portal_stop = stop_rx;
+    exoharness_api::restore_external_workflows(
+        &portal_state,
+        models.clone(),
+        assistants.clone(),
+        model_runtime.clone(),
+        chat_tasks.clone(),
+        tool_runtime.clone(),
+    )
+    .await;
     let mut media_stop = admin_stop.clone();
     let admin_artifacts = artifacts.clone();
     let admin_models = models.clone();
@@ -252,6 +302,10 @@ pub async fn run() -> Result<(), String> {
     let admin_chat_runtime = model_runtime.clone();
     let admin_chat_tasks = chat_tasks.clone();
     let admin_tools = tool_runtime.clone();
+    let evolution = exoharness_api::evolution_router(
+        admin_state.clone(), admin_assistants.clone(), admin_models.clone(),
+        config.capability_directory.join("evolution"),
+    );
     let mut admin = tokio::spawn(async move {
         let chat = exoharness_api::chat_router_with_tools(
             admin_state.clone(),
@@ -304,6 +358,7 @@ pub async fn run() -> Result<(), String> {
                 .merge(chat)
                 .merge(configuration)
                 .merge(management)
+                .merge(evolution)
                 .merge(knowledge)
                 .merge(conversations)
                 .merge(runtime)
@@ -319,13 +374,14 @@ pub async fn run() -> Result<(), String> {
         .await
     });
     let mut portal = tokio::spawn(async move {
-        let external = exoharness_api::external_router(
+        let external = exoharness_api::external_router_with_workflows(
             portal_state.clone(),
             models.clone(),
             assistants.clone(),
             portal_model_runtime.clone(),
             chat_tasks.clone(),
             Some(tool_runtime.clone()),
+            external_workflows,
         );
         let chat = exoharness_api::chat_router_with_tools(
             portal_state.clone(),

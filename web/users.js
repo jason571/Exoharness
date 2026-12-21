@@ -6,6 +6,9 @@
 
 (() => {
   const $ = (id) => document.getElementById(id);
+  const errorMessage = (payload, fallback) =>
+    [payload?.error?.message, payload?.message, payload?.error]
+      .find(value => typeof value === "string" && value.trim()) || fallback;
   const node = (tag, text, className) => {
     const el = document.createElement(tag);
     if (text !== undefined && text !== null) el.textContent = text;
@@ -100,6 +103,7 @@
     save.addEventListener("click", async () => {
       save.disabled = true;
       save.textContent = "保存中…";
+      policySection.inert = select.disabled = true;
       try {
         const response = await window.ExoAuth.fetch(`/v1/management/users/${encodeURIComponent(record.id)}/assistant`, {
           method: "PUT",
@@ -107,9 +111,11 @@
           body: JSON.stringify({ agent_profile_id: select.value })
         });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.message || payload.error || `保存失败（${response.status}）`);
+        if (!response.ok) throw new Error(errorMessage(payload, `保存失败（${response.status}）`));
         record.assistant_profile_id = payload.assistant_profile_id;
         original = record.assistant_profile_id;
+        grants.delete(original);
+        updateRoles();
         record.assistant_name = payload.assistant_name;
         record.assistant_available = true;
         const summary = state.users.find((user) => user.id === record.id);
@@ -126,6 +132,7 @@
         toast(error.message, true);
         select.value = record.assistant_profile_id;
       } finally {
+        policySection.inert = select.disabled = false;
         save.textContent = "保存";
         save.disabled = true;
       }
@@ -162,25 +169,65 @@
         policyGrid.append(wrapper);
       }
     }
+    const roles = node("fieldset", null, "user-assistant-choices");
+    roles.append(node("legend", "可选助理角色"), node("p", "默认助理始终可选。勾选其他角色后，用户可以在设置中切换新对话的助理。"));
+    const roleItems = node("div", null, "user-role-items");
+    const grants = new Set(record.selectable_assistant_ids || []);
+    const roleInputs = new Map();
+    const roleOptions = state.assistants.filter(p => p.assignable || grants.has(p.id));
+    function updateRoles() {
+      for (const [id, input] of roleInputs) {
+        const isDefault = id === record.assistant_profile_id;
+        input.disabled = isDefault;
+        input.checked = isDefault || grants.has(id);
+        input.closest("label").querySelector("small").textContent = isDefault ? "默认助理" :
+          !assignableOptions.some(p => p.id === id) ? "已不可用" : "";
+      }
+    }
+    for (const profile of roleOptions) {
+      const item = node("label", null, "user-policy-checkbox");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = profile.id;
+      const text = node("span", profile.name || profile.id);
+      text.dataset.i18n = "off";
+      text.title = profile.id;
+      item.append(box, text, node("small", ""));
+      roleItems.append(item);
+      roleInputs.set(profile.id, box);
+      box.addEventListener("change", () => {
+        if (box.checked) grants.add(profile.id);
+        else grants.delete(profile.id);
+        policySave.disabled = false;
+      });
+    }
+    updateRoles();
+    roles.append(roleItems);
+    if (!roleInputs.size && !state.detailLoading) roles.append(node("p", "暂无已启用并发布的助理"));
+    policySection.inert = assignment.inert = state.detailLoading;
     policySave.addEventListener("click", async () => {
       policySave.disabled = true;
+      policySection.inert = assignment.inert = true;
       try {
         const next = Object.fromEntries(Object.entries(inputs).map(([field, input]) => [field, input.checked]));
         const response = await window.ExoAuth.fetch(`/v1/management/users/${encodeURIComponent(record.id)}/capability-policy`, {
-          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ policy: next })
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ policy: next, selectable_assistant_ids: [...grants] })
         });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.message || payload.error || `保存失败（${response.status}）`);
-        record.capability_policy = payload.capability_policy;
+        if (!response.ok) throw new Error(errorMessage(payload, `保存失败（${response.status}）`));
+        record.capability_policy = payload.policy;
+        record.selectable_assistant_ids = [...grants];
         const summary = state.users.find((user) => user.id === record.id);
-        if (summary) summary.capability_policy = payload.capability_policy;
+        if (summary) summary.capability_policy = payload.policy;
         toast(`已更新 ${record.display_name || record.username} 的能力权限`);
       } catch (error) {
         policySave.disabled = false;
         toast(error.message, true);
+      } finally {
+        policySection.inert = assignment.inert = false;
       }
     });
-    policySection.append(policyGrid, policySave);
+    policySection.append(policyGrid, roles, policySave);
 
     const installed = node("section", null, "user-installed-capabilities");
     installed.append(node("h3", "用户安装的能力"));
@@ -223,7 +270,7 @@
                     body: JSON.stringify({ enabled: input.checked })
                   });
                   const payload = await response.json().catch(() => ({}));
-                  if (!response.ok) throw new Error(payload.message || payload.error || `更新失败（${response.status}）`);
+                  if (!response.ok) throw new Error(errorMessage(payload, `更新失败（${response.status}）`));
                   const set = new Set(capability.shared_user_ids || []);
                   if (input.checked) set.add(user.id); else set.delete(user.id);
                   capability.shared_user_ids = [...set];
@@ -247,7 +294,7 @@
             try {
               const response = await window.ExoAuth.fetch("/v1/management/users");
               const payload = await response.json().catch(() => ({}));
-              if (!response.ok) throw new Error(payload.message || payload.error || `读取失败（${response.status}）`);
+              if (!response.ok) throw new Error(errorMessage(payload, `读取失败（${response.status}）`));
               allUsers = payload.users || [];
               renderTargets();
             } catch (error) { targets.replaceChildren(node("small", error.message)); }
@@ -363,7 +410,7 @@
     try {
       const response = await window.ExoAuth.fetch(`/v1/management/users/${encodeURIComponent(userId)}`);
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.message || payload.error || `读取用户详情失败（${response.status}）`);
+      if (!response.ok) throw new Error(errorMessage(payload, `读取用户详情失败（${response.status}）`));
       if (requestId !== detailRequestId || state.selected?.id !== userId) return;
       state.selected = { ...state.selected, ...payload, conversations: payload.conversations || [] };
       state.detailLoading = false;
@@ -405,27 +452,35 @@
 
   async function load() {
     if (state.loading) return;
+    clearTimeout(timer);
     state.loading = true;
+    $("users-list").setAttribute("aria-busy", "true");
     $("users-refresh").disabled = true;
     const search = $("users-search").value.trim();
     const query = search ? `?search=${encodeURIComponent(search)}` : "";
     try {
       const response = await window.ExoAuth.fetch(`/v1/management/users${query}`);
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.message || payload.error || `读取失败（${response.status}）`);
+      if (search !== $("users-search").value.trim()) return;
+      if (!response.ok) throw new Error(errorMessage(payload, `读取失败（${response.status}）`));
       state.users = payload.users || [];
       state.assistants = payload.assistants || [];
       state.defaultAssistant = payload.default_assistant_id || "xiaolan";
+      const current = state.users.find(user => user.id === state.selected?.id);
       render();
+      if (current) void selectUser(current);
       $("users-status").textContent = `${search ? `筛选：${search} · ` : ""}更新于 ${new Date(payload.generated_at || Date.now()).toLocaleTimeString()}`;
       $("users-error").hidden = true;
     } catch (error) {
+      if (search !== $("users-search").value.trim()) return;
       $("users-error").hidden = false;
       $("users-error").textContent = error.message;
       $("users-status").textContent = "用户数据读取失败";
     } finally {
       state.loading = false;
       $("users-refresh").disabled = false;
+      $("users-list").setAttribute("aria-busy", "false");
+      if (search !== $("users-search").value.trim()) void load();
     }
   }
 

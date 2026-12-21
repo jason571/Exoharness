@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Jason Yang <flyangqn@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independent Rust evaluation, with frozen inputs and durable submission receipts.
+pub mod audio_match;
 pub mod campaign;
 mod canonical;
 pub mod cli;
@@ -60,4 +61,37 @@ pub fn flagged(value: &serde_json::Value) -> bool {
         serde_json::Value::Object(value) => !value.is_empty(),
         serde_json::Value::Number(value) => value.as_f64().is_some_and(|v| v != 0.0),
     }
+}
+
+/// Legacy terminal traces may omit status, but never the outcome.
+pub fn settled(i: &serde_json::Value) -> bool {
+    i.get("status").is_none_or(|s| s == "completed")
+        && matches!(
+            i["outcome_status"].as_str(),
+            Some("success" | "failed" | "failed_after_execution" | "rejected_before_execution")
+        )
+        && i.get("journal_outcome_status").is_none_or(|s| {
+            matches!(
+                s.as_str(),
+                Some("success" | "failed_after_execution" | "rejected_before_execution")
+            )
+        })
+        && (i["outcome_status"] != "success" || !i["result"].is_null())
+}
+pub fn skill_read_path(i: &serde_json::Value) -> Option<&str> {
+    let r = &i["result"];
+    let args = &i["arguments"];
+    let path = args["path"].as_str().unwrap_or("SKILL.md");
+    (i["tool_name"] == "read_skill"
+        && settled(i)
+        && i["outcome_status"] == "success"
+        && r["id"] == args["id"]
+        && r["revision"].as_u64().is_some()
+        && r["content"].as_str().is_some_and(|s| !s.trim().is_empty())
+        && !flagged(&r["isError"])
+        && !flagged(&r["is_error"])
+        && !flagged(&r["_host_input_rejection"])
+        && !flagged(&r["_host_authorization_denied"])
+        && r.get("path").is_none_or(|p| p == path))
+    .then_some(path)
 }

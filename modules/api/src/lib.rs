@@ -6,8 +6,9 @@
 mod application;
 mod chat;
 pub use chat::{
-    ChatTasks, TaskAdmissionError, chat_router, chat_router_with_tasks, chat_router_with_tools,
+    ChatTasks, TaskAdmissionError, chat_router, chat_router_with_tasks, chat_router_with_tools, restore_external_workflows,
 };
+pub use chat::workflow_execution::{WorkflowApplication, WorkflowExecution};
 pub mod auth;
 mod browser_sessions;
 mod configuration;
@@ -15,8 +16,10 @@ mod console;
 mod conversations;
 mod errors;
 mod events;
+mod evolution;
+pub use evolution::evolution_router;
 mod external;
-pub use external::{external_management_router, external_router};
+pub use external::{external_management_router, external_router, external_router_with_workflows};
 mod identity;
 mod knowledge;
 mod management;

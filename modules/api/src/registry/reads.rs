@@ -19,8 +19,16 @@ pub(super) async fn records(State(state): State<RegistryState>) -> Result<Json<V
 pub(super) async fn overview(
     State(state): State<RegistryState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    let views = storage(state.registry.0.clone(), |store| {
-        store.capability_views(&RegistryAccess::Administrator, 1000)
+    let (views, counts) = storage(state.registry.0.clone(), |store| {
+        let access = RegistryAccess::Administrator;
+        let views = store.capability_views(&access, 1000)?;
+        let requested: Vec<_> = views
+            .iter()
+            .filter(|v| v.capability.manifest.kind() == CapabilityKind::McpServer)
+            .map(|v| (v.capability.id.clone(), v.capability.revision))
+            .collect();
+        let counts = store.discovered_counts(&access, &requested)?;
+        Ok((views, counts))
     })
     .await?;
     let mut items = Vec::new();
@@ -31,6 +39,8 @@ pub(super) async fn overview(
             .filter(|record| record.decision != PermissionDecision::Allow)
             .map(|record| record.permission.clone())
             .collect();
+        let tool_count = counts.get(&view.capability.id).copied().unwrap_or(0);
+        let is_mcp = view.capability.manifest.kind() == CapabilityKind::McpServer;
         let content_ready = if view.capability.manifest.kind() == CapabilityKind::Skill {
             let skills = state.skills.clone();
             let id = view.capability.id.clone();
@@ -43,9 +53,11 @@ pub(super) async fn overview(
             .await
             .unwrap_or(false)
         } else if view.capability.manifest.kind() == CapabilityKind::McpServer {
-            view.health
-                .as_ref()
-                .is_some_and(|health| health.status == HealthStatus::Healthy)
+            tool_count > 0
+                && view
+                    .health
+                    .as_ref()
+                    .is_some_and(|health| health.status == HealthStatus::Healthy)
         } else {
             false
         };
@@ -56,6 +68,8 @@ pub(super) async fn overview(
             "声明的权限尚未全部允许"
         } else if content_ready && view.capability.manifest.kind() == CapabilityKind::McpServer {
             "MCP权限与标准连接验证通过"
+        } else if is_mcp {
+            "当前版本没有可用的 MCP 工具，请检查服务并重新验证"
         } else if content_ready {
             "技能说明可用；脚本执行须单独授予沙盒工具"
         } else {
@@ -71,6 +85,9 @@ pub(super) async fn overview(
             )
         })?;
         value["availability"] = json!({"status":if available {"available"} else {"unavailable"},"available":available,"runtime_ready":content_ready,"instructions_ready":instructions_ready,"script_execution_ready":false,"health":view.health.map(|health|health.status),"blocked_permissions":blocked,"message":message});
+        if is_mcp {
+            value["availability"]["tool_count"] = json!(tool_count);
+        }
         items.push(value);
     }
     Ok(Json(items))

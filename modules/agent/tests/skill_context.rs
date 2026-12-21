@@ -422,3 +422,89 @@ fn undeclared_mismatched_or_ambiguous_references_stay_exact() {
         );
     }
 }
+
+#[test]
+fn verified_entry_defers_host_guide_only_while_all_entry_tools_are_loaded() {
+    let mut s = skill();
+    let JournalEntry::ToolExchange { result, .. } = &mut s else {
+        panic!()
+    };
+    result["_host_skill_context"]["auto_activate_entry"] = json!(true);
+    result["tool_selection"] = json!({"executed":false,"loaded":["prepare"]});
+    result["execution_guidance"] = json!({"workspace_tools":["workspace_edit"],"native_workspace_contract":{"legacy_names":"LONG LEGACY GUIDE"}});
+    let mut entries = vec![JournalEntry::User("create".into()), s];
+    let compact = projection(&entries, &["prepare"]);
+    assert!(!compact.contains("LONG LEGACY GUIDE"));
+    assert!(compact.contains("workspace_edit") && compact.contains("GLOBAL CULTURE"));
+    assert!(projection(&entries, &["render"]).contains("LONG LEGACY GUIDE"));
+    entries.push(JournalEntry::ToolExchange {
+        invocation_id: "error".into(),
+        tool: "prepare".into(),
+        arguments: json!({}),
+        result: json!({"isError":true}),
+    });
+    assert!(projection(&entries, &["prepare"]).contains("LONG LEGACY GUIDE"));
+}
+
+#[test]
+fn retrieval_stage_restores_search_on_missing_pages_new_turns_or_explicit_selection() {
+    use exoharness_agent::evidence_stage;
+    let mut s = skill();
+    let JournalEntry::ToolExchange { result, .. } = &mut s else {
+        panic!()
+    };
+    result["_host_skill_context"]["auto_activate_entry"] = json!(true);
+    result["_host_skill_context"]["evidence_stage"] =
+        json!({"sources":["prepare"],"reads":1,"next":["render"]});
+    let row = |title: &str| JournalEntry::ToolExchange {
+        invocation_id: "r".into(),
+        tool: "prepare".into(),
+        arguments: json!({"query":"topic"}),
+        result: json!({"_host_readable_result":{"reader":"read_execution_result","invocation_id":"r","run_id":"run"},"structuredContent":{"results":[{"url":"https://source.example/page","title":title,"raw_content":"Page body"}]}}),
+    };
+    let mut entries = vec![
+        JournalEntry::User("research".into()),
+        s,
+        row("File not found · repository"),
+    ];
+    assert!(evidence_stage(&entries).is_none());
+    entries[2] = row("Actual document");
+    assert_eq!(evidence_stage(&entries).unwrap().0, ["render"]);
+    entries.push(JournalEntry::ToolExchange {
+        invocation_id: "select".into(),
+        tool: "activate_tools".into(),
+        arguments: json!({"names":["prepare"]}),
+        result: json!({"executed":false,"loaded":["prepare"]}),
+    });
+    assert!(evidence_stage(&entries).is_none());
+    entries.pop();
+    entries.push(JournalEntry::User("another request".into()));
+    assert!(evidence_stage(&entries).is_none());
+}
+
+#[test]
+fn authoring_waits_for_requested_rows_and_closes_after_the_missing_passage() {
+    use exoharness_agent::evidence_stage;
+    let mut entries = vec![
+        JournalEntry::User("Annual revenue from 2020 through 2023".into()),
+        skill(),
+    ];
+    let JournalEntry::ToolExchange { result, .. } = &mut entries[1] else {
+        panic!()
+    };
+    result["_host_skill_context"]["auto_activate_entry"] = json!(true);
+    result["_host_skill_context"]["evidence_stage"] =
+        json!({"sources":["prepare"],"reads":1,"next":["render"]});
+    let rows = |id: &str, url: &str, content: &str| JournalEntry::ToolExchange {
+        invocation_id: id.into(),
+        tool: "prepare".into(),
+        arguments: json!({"query":id}),
+        result: json!({"_host_readable_result":{"reader":"read_execution_result","invocation_id":id,"run_id":"run"},"structuredContent":{"results":[{"url":url,"content":content}]}}),
+    };
+    entries.push(rows("part", "a", "2020,10\n2021,30\n2022,N/A\n2023,35"));
+    assert!(evidence_stage(&entries).is_none());
+    entries.push(rows("other", "b", "2022,31"));
+    assert!(evidence_stage(&entries).is_none());
+    entries.push(rows("extra", "a", "2022,31"));
+    assert_eq!(evidence_stage(&entries).unwrap().0, ["render"]);
+}

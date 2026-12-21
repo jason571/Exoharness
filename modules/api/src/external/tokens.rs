@@ -24,9 +24,9 @@ struct TokenRequest {
     redirect_uri: Option<String>,
     code_verifier: Option<String>,
     refresh_token: Option<String>,
-    external_user_id: Option<String>,
+    #[serde(alias = "external_user_id")]
+    user_id: Option<String>,
     display_name: Option<String>,
-    device_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,11 +108,7 @@ pub(super) async fn exchange(
     origin(&state, &headers)?;
     let input: TokenRequest = parse(&headers, &body)?;
     let application_secret = input.client_secret.clone();
-    if input.grant_type != "app_user"
-        && (input.external_user_id.is_some()
-            || input.display_name.is_some()
-            || input.device_id.is_some())
-    {
+    if input.grant_type != "app_user" && (input.user_id.is_some() || input.display_name.is_some()) {
         return Err(IdentityError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request",
@@ -143,21 +139,10 @@ pub(super) async fn exchange(
                     "Unexpected browser authorization or refresh fields",
                 ));
             }
-            let subject = required(input.external_user_id)?;
-            let (id, secret, name, device) = (
-                app.input.client_id,
-                application_secret,
-                input.display_name,
-                input.device_id,
-            );
+            let subject = required(input.user_id)?;
+            let (id, secret, name) = (app.input.client_id, application_secret, input.display_name);
             work(&state, move |s| {
-                s.external_backend_tokens(
-                    &id,
-                    &secret,
-                    &subject,
-                    name.as_deref(),
-                    device.as_deref(),
-                )
+                s.external_backend_tokens(&id, &secret, &subject, name.as_deref(), None)
             })
             .await?
         }

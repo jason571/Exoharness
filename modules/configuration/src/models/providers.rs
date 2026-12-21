@@ -49,7 +49,8 @@ pub(super) fn validate(providers: &[Value]) -> Result<()> {
             (protocol, kind),
             ("openai_compatible" | "anthropic", "llm")
                 | (
-                    "volcengine_tts_sse"
+                    "openai_speech"
+                        | "volcengine_tts_sse"
                         | "aliyun_qwen_tts_http"
                         | "aliyun_qwen_tts_http_sse"
                         | "aliyun_qwen_audio_tts_websocket",

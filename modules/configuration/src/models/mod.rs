@@ -6,6 +6,7 @@
 mod catalog;
 mod credentials;
 mod defaults;
+pub mod embedding;
 mod kinds;
 mod mutations;
 mod parameters;
@@ -16,7 +17,7 @@ mod selection;
 mod speech;
 use crate::{Result, files};
 use exoharness_core::services::Service;
-pub use runtime::ModelBinding;
+pub use runtime::{ModelBinding, local_endpoint};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -75,6 +76,9 @@ impl Models {
     /// Rebuild the public projection from durable truth after an ambiguous
     /// write receipt or a second authorised writer. Never mutate old snapshots.
     pub fn refresh(&self) -> Result<Value> {
+        self.versioned_catalog().map(|(v, _)| v)
+    }
+    pub fn versioned_catalog(&self) -> Result<(Value, u64)> {
         let mut state = self
             .state
             .lock()
@@ -82,6 +86,6 @@ impl Models {
         if let Some(root) = &self.root {
             *state = persistence::load(root)?;
         }
-        Ok(state.catalog.clone())
+        Ok((state.catalog.clone(), state.revision))
     }
 }

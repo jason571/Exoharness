@@ -40,6 +40,7 @@ struct Fixture {
     cancelled: bool,
     notices: Vec<serde_json::Value>,
     fail_notice: bool,
+    project_workflow_stage: bool,
 }
 impl Fixture {
     fn new(completions: Vec<Completion>, receipts: Vec<Receipt>) -> Self {
@@ -57,11 +58,29 @@ impl Fixture {
             cancelled: false,
             notices: vec![],
             fail_notice: false,
+            project_workflow_stage: false,
         }
     }
 }
 #[async_trait]
 impl Driver for Fixture {
+    fn request_tools(&mut self, entries: &[JournalEntry], fallback: &[Tool]) -> Vec<Tool> {
+        if self.project_workflow_stage
+            && let Some((names, _)) = exoharness_agent::evidence_stage(entries)
+        {
+            return fallback.iter().filter(|t| names.contains(&t.name)).cloned().collect();
+        }
+        if self.project_workflow_stage
+            && let Some(view) = exoharness_agent::workflow_view(entries)
+        {
+            return fallback
+                .iter()
+                .filter(|t| view.tools.contains(&t.name))
+                .cloned()
+                .collect();
+        }
+        fallback.to_vec()
+    }
     fn take_model_failure(&mut self) -> Option<exoharness_agent::FailedModel> {
         self.failed_model.take()
     }
@@ -102,6 +121,46 @@ impl Driver for Fixture {
         *self.saved.lock().unwrap() = Some(state.clone());
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn committed_delivery_discards_stale_unsubmitted_batch_and_finishes_without_rerendering() {
+    let mut done = receipt("delivered", ReceiptState::Completed);
+    done.checkpoint = Some(DurableReference {
+        reference: "urn:delivered".into(),
+        summary: json!({"_host_execution":true,"artifacts":[{"filename":"chart.png"}],
+            "_host_workflow":{"version":1,"capability":"owned-delivery","directive":{"context_scope":"checkpoint","status":"complete"},"tools":[],"provider_tools":[]}}),
+    });
+    let mut driver = Fixture::new(
+        vec![
+            completion(vec![proposal("first"), proposal("stale-second")]),
+            completion(vec![]),
+        ],
+        vec![done],
+    );
+    driver.project_workflow_stage = true;
+    let mut current = state();
+    assert_eq!(
+        run(
+            &mut driver,
+            &mut current,
+            &policy(),
+            "system",
+            &BTreeSet::new(),
+            &tools()
+        )
+        .await,
+        RunOutcome::Finished("done".into())
+    );
+    assert_eq!(driver.calls, vec!["model-1-tool-0"]);
+    assert_eq!(current.successful_executions, 1);
+    assert!(current.pending.is_empty());
+    assert!(driver.requests[1].tools.is_empty());
+    assert!(
+        driver.notices.iter().any(
+            |n| n["reason"] == "committed_stage_changed" && n["proposal_not_submitted"] == true
+        )
+    );
 }
 fn policy() -> EnginePolicy {
     EnginePolicy {
@@ -401,6 +460,15 @@ async fn schema_correction_preserves_exact_inputs_discards_unsubmitted_dependent
     let correction_request = serde_json::to_string(&driver.requests[1]).unwrap();
     assert!(correction_request.contains("EXACT AUTHORED SOURCE"));
     assert!(correction_request.contains("maxProperties"));
+    assert!(correction_request.contains("host_input_repair"));
+    assert!(
+        correction_request.contains("changing unrelated source code cannot fix a mode conflict")
+    );
+    assert!(
+        !serde_json::to_string(&driver.requests[2])
+            .unwrap()
+            .contains("host_input_repair")
+    );
 }
 
 #[tokio::test]
@@ -1162,4 +1230,36 @@ async fn large_search_results_reach_video_execution_instead_of_exhausting_contex
     assert!(
         matches!(&state.entries[1],JournalEntry::ToolExchange{result,..} if result==&search.result)
     );
+}
+#[path = "unit/source_review.rs"]
+mod source_review;
+
+#[tokio::test]
+async fn supplemental_history_cannot_displace_the_current_request_or_enter_checkpoint() {
+    let mut driver = Fixture::new(vec![completion(vec![])], vec![]);
+    let mut state = super_state();
+    state.history_evidence = Some("oversized history".repeat(100));
+    let mut limits = policy();
+    limits.requires_execution = false;
+    limits.max_context_bytes = 1024;
+    assert!(!serde_json::to_string(&state).unwrap().contains("oversized history"));
+    run(&mut driver,&mut state,&limits,"system",&BTreeSet::new(),&[]).await;
+    assert_eq!(driver.requests.len(),1);
+    let projected=serde_json::to_string(&driver.requests[0]).unwrap();
+    assert!(projected.contains("do it") && !projected.contains("oversized history"));
+}
+
+#[tokio::test]
+async fn history_survives_existing_run_cap_below_provider_maximum() {
+    let mut driver = Fixture::new(vec![completion(vec![])], vec![]);
+    let mut state = super_state();
+    state.history_evidence = Some("prior evidence".into());
+    let mut limits = policy();
+    limits.requires_execution = false;
+    limits.max_reported_tokens = 300_000;
+    limits.output_token_limit = 393_216;
+    run(&mut driver,&mut state,&limits,"system",&BTreeSet::new(),&[]).await;
+    assert_eq!(driver.requests.len(),1);
+    assert_eq!(driver.requests[0].output_token_limit,300_000);
+    assert!(matches!(&driver.requests[0].messages[1],Message::RuntimeData{text} if text=="prior evidence"));
 }

@@ -275,3 +275,144 @@ async fn rate_limit_empty_and_truncation_are_not_success_or_implicit_retry() {
     );
     assert_eq!(server.count(), 3);
 }
+
+#[tokio::test]
+async fn only_admin_can_discover_and_diagnose_a_standby_local_model() {
+    let llm =
+        protocol_server::Server::new(protocol_server::Reply::json(protocol_server::answer())).await;
+    let (_root, models, router) = fixture(&llm).await;
+    let server = speech_server::Server::new(speech_server::Reply::json(
+        r#"{"data":[{"id":"mock","type":"asr"}]}"#,
+    ))
+    .await;
+    let base = format!("{}/v1", server.base);
+    models.save_configuration(json!({"name":"local","api":"openai_transcription","model_type":"asr","base_url":base}),json!({"name":"local","provider":"local","model_id":"mock","model_type":"asr","max_tokens":1,"display_name":"Mock","enabled":false,"max_recording_seconds":30}),Some("secret-key"),None).unwrap();
+    for (token, url, status) in [
+        (USER, &*base, StatusCode::FORBIDDEN),
+        (ADMIN, "https://example.org/v1", StatusCode::BAD_REQUEST),
+        (ADMIN, &*base, StatusCode::OK),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/model-configuration/discover")
+                    .header("host", "127.0.0.1:9797")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"base_url":url,"provider":"local"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8_lossy(&body).contains("secret-key"));
+    }
+    assert_eq!(server.count(), 1);
+    *server.state.reply.lock().unwrap() = speech_server::Reply::json(r#"{"text":"ok"}"#);
+    for (token, local, status) in [
+        (USER, true, StatusCode::FORBIDDEN),
+        (ADMIN, false, StatusCode::CONFLICT),
+        (ADMIN, true, StatusCode::OK),
+    ] {
+        assert_eq!(
+            call_named(
+                &router,
+                token,
+                "local",
+                json!({"confirm":true,"local":local})
+            )
+            .await
+            .0,
+            status
+        );
+    }
+    assert_eq!(server.count(), 2);
+    assert!(models.bind_enabled("local").is_err());
+}
+
+#[tokio::test]
+async fn recording_limit_follows_switched_asr_without_changing_conversation_model() {
+    let llm =
+        protocol_server::Server::new(protocol_server::Reply::json(protocol_server::answer())).await;
+    let (_root, models, router) = fixture(&llm).await;
+    let srv =
+        speech_server::Server::new(speech_server::Reply::json(r#"{"data":[{"id":"mock"}]}"#)).await;
+    let p = json!({"name":"asr","model_type":"asr","base_url":format!("{}/v1",srv.base),"api":"openai_transcription"});
+    for name in ["standard", "short"] {
+        let mut m = json!({"name":name,"model_id":"mock","model_type":"asr","provider":"asr","display_name":name,"enabled":false});
+        if name == "short" {
+            m["max_recording_seconds"] = json!(30);
+        }
+        models.save_configuration(p.clone(), m, None, None).unwrap();
+    }
+    for (name, duration) in [("standard", 120), ("short", 30), ("standard", 120)] {
+        models.set_default(name, None).unwrap();
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/speech-input/configuration")
+                    .header("host", "127.0.0.1:9797")
+                    .header("authorization", format!("Bearer {ADMIN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(v["max_recording_seconds"], duration);
+        assert_eq!(v["available"], true);
+        assert_eq!(models.catalog()["default_model"], "llm");
+    }
+}
+
+#[tokio::test]
+async fn local_diagnostic_has_reasoning_headroom_and_obeys_the_profile_cap() {
+    let server =
+        protocol_server::Server::new(protocol_server::Reply::json(protocol_server::answer())).await;
+    let (_root, models, router) = fixture(&server).await;
+    for (limit, local, expected) in [(4096, false, 128), (4096, true, 512), (96, true, 96)] {
+        let mut model = models.catalog()["models"][0].clone();
+        model["max_tokens"] = json!(limit);
+        models.save_model(model, None).unwrap();
+        let (status, _) = call(&router, ADMIN, json!({"confirm":true,"local":local})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            server.state.received.lock().unwrap().last().unwrap().1["max_tokens"],
+            expected
+        );
+    }
+    assert_eq!(server.count(), 3);
+}
+
+#[tokio::test]
+async fn diagnostic_uses_configured_reasoning_effort_without_switching_defaults() {
+    let server =
+        protocol_server::Server::new(protocol_server::Reply::json(protocol_server::answer())).await;
+    let (_root, models, router) = fixture(&server).await;
+    let mut model = models.catalog()["models"][0].clone();
+    model["name"] = json!("standby");
+    model["enabled"] = json!(false);
+    for effort in ["low", "medium", "high", "xhigh", "none"] {
+        model["thinking"] = json!(effort);
+        models.save_model(model.clone(), None).unwrap();
+        let (status, _) = call_named(
+            &router,
+            ADMIN,
+            "standby",
+            json!({"confirm":true,"local":true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let sent = server.state.received.lock().unwrap();
+        assert_eq!(sent.last().unwrap().1["reasoning_effort"], effort);
+        assert_eq!(models.catalog()["default_models"]["llm"], "llm");
+    }
+}

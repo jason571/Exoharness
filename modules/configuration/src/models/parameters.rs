@@ -42,10 +42,14 @@ pub(super) fn validate(models: &[Value], providers: &[Value]) -> Result<()> {
                 "context_window",
                 "max_tokens",
                 "thinking",
+                "image_input",
+                "video_input",
+                "image_transport",
                 "temperature",
                 "top_p",
                 "top_k",
                 "tts",
+                "max_recording_seconds",
                 "enabled",
             ],
         )?;
@@ -100,13 +104,48 @@ pub(super) fn validate(models: &[Value], providers: &[Value]) -> Result<()> {
         {
             return Err(ConfigurationError::Invalid("invalid top_k"));
         }
-        if let Some(thinking) = model.get("thinking")
-            && !matches!(
-                thinking.as_str(),
-                Some("none" | "openai" | "anthropic" | "qwen")
-            )
+        if let Some(transport) = model.get("image_transport")
+            && (kind != "llm"
+                || provider["api"] != "openai_compatible"
+                || !matches!(transport.as_str(), Some("signed_url" | "multipart")))
         {
-            return Err(ConfigurationError::Invalid("invalid thinking mode"));
+            return Err(ConfigurationError::Invalid("invalid image transport"));
+        }
+        for field in ["image_input", "video_input"] {
+            if let Some(flag) = model.get(field)
+                && (!flag.is_boolean()
+                    || kind != "llm"
+                    || provider["api"] != "openai_compatible")
+            {
+                return Err(ConfigurationError::Invalid("invalid visual input configuration"));
+            }
+        }
+        if let Some(thinking) = model.get("thinking") {
+            match thinking.as_str() {
+                // Keep legacy catalogs readable. The runtime rejects unimplemented dialects.
+                Some("none" | "openai" | "anthropic" | "qwen") => {}
+                Some("low" | "medium" | "high" | "xhigh")
+                    if kind == "llm" && provider["api"] == "openai_compatible" => {}
+                _ => {
+                    return Err(ConfigurationError::Invalid(
+                        "invalid thinking mode for protocol",
+                    ));
+                }
+            }
+        }
+        if let Some(seconds) = model.get("max_recording_seconds")
+            && (kind != "asr" || !seconds.as_u64().is_some_and(|s| (1..=120).contains(&s)))
+        {
+            return Err(ConfigurationError::Invalid("invalid recording duration"));
+        }
+        if kind == "tts"
+            && provider["api"] == "openai_speech"
+            && (!matches!(model["tts"]["audio_format"].as_str(), Some("wav" | "mp3"))
+                || !model["tts"]["sample_rate"].is_null())
+        {
+            return Err(ConfigurationError::Invalid(
+                "OpenAI speech requires WAV or MP3 at the model sample rate",
+            ));
         }
         if kind == "tts" {
             super::speech::validate(model)?;

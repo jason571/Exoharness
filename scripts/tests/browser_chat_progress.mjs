@@ -31,6 +31,7 @@ const turn={id:'progress-turn',ordinal:1,prompt:'Progress replay',attachments:[]
 const streams=new Set();let latest=null,completed=false,connections=0,sequence=0;
 const send=(res,value)=>res.write(`id: ${++sequence}\nevent: chat\ndata: ${JSON.stringify(value)}\n\n`);
 const emit=value=>{latest=value;for(const res of streams)send(res,value);};
+let uploaded;
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   try {
@@ -50,6 +51,13 @@ const server=createServer(async(req,res)=>{
       streams.add(res);connections++;send(res,{type:'assistant_start'});
       if(latest)send(res,latest);
       res.on('close',()=>streams.delete(res));return;
+    }
+    if(path==='/v1/sessions/progress-session/turns' && req.method==='POST') {
+      const chunks=[];
+      for await (const chunk of req) chunks.push(chunk);
+      uploaded=await new Response(Buffer.concat(chunks),{headers:{'Content-Type':req.headers['content-type']}}).formData();
+      res.setHeader('content-type','application/json');
+      res.end(JSON.stringify({run_id:'progress-run'}));return;
     }
     const status=completed?'succeeded':'running';
     const saved=completed?{...turn,run_status:status,answer:'已完成。',response:{answer:'已完成。',artifacts:[],tool_calls:[],warnings:[],usage:{total_tokens:0}}}:turn;
@@ -112,5 +120,27 @@ try {
   await until(()=>chrome.evaluate('[...document.querySelectorAll(".chat-message.assistant .rich-content")].some(item=>item.textContent.includes("已完成。"))'),'complete replaces generation progress');
   assert.equal(await chrome.evaluate('[...document.querySelectorAll(".tool-progress-message")].some(item=>item.checkVisibility())'),false);
   assert.deepEqual(chrome.errors,[]);
+  await chrome.evaluate(`(()=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137,80,78,71,13,10,26,10])],'一.png',{type:'image/png'}));
+    transfer.items.add(new File([new Uint8Array([0,0,0,24,102,116,121,112])],'two.mp4',{type:'video/mp4'}));
+    const input=document.querySelector('#chat-attachments');
+    input.files=transfer.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  await until(()=>chrome.evaluate('document.querySelectorAll(".pending-attachment").length===2'),'media selected');
+  await chrome.evaluate(`(()=>{
+    const prompt=document.querySelector('#chat-prompt');
+    prompt.value='Describe these files';
+    prompt.dispatchEvent(new Event('input'));
+    document.querySelector('#chat-form').requestSubmit();
+  })()`);
+  await until(()=>!!uploaded,'multipart request received');
+  const meta=JSON.parse(uploaded.get('metadata'));
+  assert.deepEqual(meta.attachments.map(a=>[a.type,a.name]),[['image','一.png'],['video','two.mp4']]);
+  assert.ok(meta.attachments.every(a=>!('data' in a) && !('base64' in a)));
+  assert.deepEqual([...new Uint8Array(await uploaded.get('file_0').arrayBuffer())],[137,80,78,71,13,10,26,10]);
+  assert.deepEqual([...new Uint8Array(await uploaded.get('file_1').arrayBuffer())],[0,0,0,24,102,116,121,112]);
+  console.log('PASS binary image and video upload without inline data.');
   console.log('PASS actual bundled Chat: API SSE progress message, percentage, elapsed time, updates, diagnostics, unknown total, task switch, monotonicity, refresh, desktop/mobile and completion.');
 }finally {for(const stream of streams)stream.end();await chrome?.close();await new Promise(done=>server.close(done));}

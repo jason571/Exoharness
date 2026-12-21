@@ -23,7 +23,7 @@ impl Connection {
         F: FnMut(Progress),
         C: Future<Output = ()>,
     {
-        let Some(arguments) = arguments.as_object().cloned() else {
+        let Value::Object(arguments) = arguments else {
             return Err(McpError::Arguments);
         };
         if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {

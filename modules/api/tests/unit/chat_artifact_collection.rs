@@ -51,3 +51,12 @@ fn same_content_retrieved_under_new_owned_ids_has_one_card() {
     );
     assert_eq!(files.len(), 1);
 }
+
+#[test]
+fn later_delivery_repairs_an_unavailable_card_without_downgrading_a_success() {
+    let broken = json!({"id":"same","delivery_status":"unavailable"});
+    let good = json!({"id":"same","url":"https://example.test/file"});
+    let mut files = vec![broken.clone()];
+    append(&mut files, vec![good.clone(), broken]);
+    assert_eq!(files, vec![good]);
+}

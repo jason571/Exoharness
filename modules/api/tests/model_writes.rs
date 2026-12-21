@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 async fn fixture() -> (tempfile::TempDir, Arc<Models>, Router) {
+    fixture_with_adapter(false).await
+}
+async fn fixture_with_adapter(with_runtime:bool) -> (tempfile::TempDir, Arc<Models>, Router) {
     let root = tempfile::tempdir().unwrap();
     #[cfg(unix)]
     {
@@ -54,7 +57,12 @@ async fn fixture() -> (tempfile::TempDir, Arc<Models>, Router) {
         port: 9797,
         stop,
     };
-    let router = configuration_router(state, models.clone(), Arc::new(Assistants::empty()));
+    let router = if with_runtime {
+        let runtime = Arc::new(exoharness_model_runtime::ModelRuntime::new(models.clone(), Default::default()).unwrap());
+        exoharness_api::configuration_router_with_runtime(state,models.clone(),Arc::new(Assistants::empty()),None,Some(runtime))
+    } else {
+        configuration_router(state, models.clone(), Arc::new(Assistants::empty()))
+    };
     (root, models, router)
 }
 fn value() -> Value {
@@ -279,3 +287,6 @@ async fn malformed_native_fields_duplicates_stale_revisions_and_roles_do_not_wri
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(failure["resumable"], false);
 }
+
+#[path="unit/embedding_configuration.rs"]
+mod embedding_configuration;

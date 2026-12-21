@@ -573,7 +573,6 @@ if (petToggle) {
     renderPetStatus();
   });
 }
-if (petGallery) mountChatPetGallery(petGallery);
 window.addEventListener("storage", (event) => {
   if (event.key !== "exoharness.chat-pet.enabled" || !petToggle) return;
   petToggle.checked = isChatPetEnabled();
@@ -588,6 +587,56 @@ window.ExoAuth.ready.then(async (session) => {
   const info = await jsonRequest("/v1/application-info");
   document.querySelector<HTMLElement>("#settings-version")!.textContent = `v${info.version}`;
 }).catch(showError);
+
+const roleCard = document.querySelector<HTMLElement>("#settings-assistants");
+const roleSelect = document.querySelector<HTMLSelectElement>("#settings-assistant");
+const roleSave = document.querySelector<HTMLButtonElement>("#settings-assistant-save");
+let currentAssistant = "";
+let choicesRequest = 0;
+async function loadAssistantChoices(): Promise<void> {
+  if (!roleCard || !roleSelect || !roleSave) return;
+  const request = ++choicesRequest;
+  const result = await jsonRequest("/v1/account/assistants");
+  if (request !== choicesRequest) return;
+  currentAssistant = result.current_id || "";
+  roleSelect.replaceChildren();
+  for (const profile of result.assistants) {
+    const option = new Option(profile.display_name, profile.id);
+    option.dataset.i18n = "off";
+    roleSelect.add(option);
+  }
+  roleSelect.value = currentAssistant;
+  roleSelect.disabled = false;
+  roleSave.disabled = true;
+  roleCard.classList.toggle("hidden", result.assistants.length < 2);
+}
+roleSelect?.addEventListener("change", () => {
+  if (roleSave) roleSave.disabled = roleSelect.value === currentAssistant;
+  document.querySelector("#settings-assistant-message")?.classList.add("hidden");
+});
+document.querySelector("#settings-assistant-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!roleSave || !roleSelect || roleSave.disabled) return;
+  roleSave.disabled = roleSelect.disabled = true;
+  errorView?.classList.add("hidden");
+  try {
+    await jsonRequest("/v1/account/assistants", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({agent_profile_id: roleSelect.value}),
+    });
+    currentAssistant = roleSelect.value;
+    showMessage("#settings-assistant-message", "已切换助理，新对话将使用该角色。");
+    if (window.parent !== window) {
+      window.parent.postMessage({type:"exoharness:assistant-changed"}, window.location.origin);
+    }
+  } catch (error) {
+    showError(error);
+    await loadAssistantChoices().catch(showError);
+  } finally {
+    roleSelect.disabled = false;
+    roleSave.disabled = roleSelect.value === currentAssistant;
+  }
+});
 
 function showSettingsPanel(): void {
   errorView?.classList.add("hidden");
@@ -611,6 +660,8 @@ function showSettingsPanel(): void {
   document.querySelector<HTMLElement>("#settings-header-title")!.textContent = title;
   document.querySelector<HTMLElement>("#settings-description")!.textContent = description;
   document.body.classList.remove("settings-loading");
+  if (section === "about") void window.ExoAuth.ready.then(loadAssistantChoices).catch(showError);
+  if (section === "about" && petGallery) mountChatPetGallery(petGallery);
   if (section === "capabilities") void window.ExoAuth.ready.then(loadCapabilities).catch(showError);
   else window.clearTimeout(capabilityPolling);
   if (section === "knowledge") void window.ExoAuth.ready.then(() => Promise.all([loadCategories(), loadKnowledge()])).catch((error) => { if (location.hash === "#knowledge") showError(error); });

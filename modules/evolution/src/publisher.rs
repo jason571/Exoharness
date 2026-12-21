@@ -113,6 +113,7 @@ impl<'a> Publisher<'a> {
         if state["phase"] == "ready" {
             ensure(
                 !record.is_null()
+                    && record["enabled"] == true
                     && record["revision"] == state["revision"]
                     && record["source_digest"] == identity["source_digest"],
                 "Published Skill changed by another administrator",
@@ -152,7 +153,9 @@ impl<'a> Publisher<'a> {
                 "Import receipt does not match package",
             )?;
         }
-        state["phase"] = json!("imported");
+        if state["phase"] != "preparing" {
+            state["phase"] = json!("imported");
+        }
         state["revision"] = record["revision"].clone();
         evidence::write(&path, &state)?;
         let mut status = self
@@ -160,6 +163,10 @@ impl<'a> Publisher<'a> {
             .api(&(self.path.clone() + "/preparation"), None, "GET", false)
             .await?;
         if record["enabled"] != true || status["runtime_ready"] != true {
+            ensure(
+                state["phase"] != "preparing",
+                "Unknown preparation outcome; reconcile without resubmission",
+            )?;
             state["phase"] = json!("preparing");
             evidence::write(&path, &state)?;
             status = self
@@ -176,6 +183,7 @@ impl<'a> Publisher<'a> {
         ensure(
             !record.is_null()
                 && record["source_digest"] == identity["source_digest"]
+                && record["enabled"] == true
                 && status["runtime_ready"] == true,
             "Published Skill not ready; reconcile retained receipt",
         )?;

@@ -40,7 +40,7 @@ const runs = prompts.map((prompt, index) => ({
   started_at: epoch + index * 1000, finished_at: epoch + index * 1000 + 200,
 })).reverse();
 const sessions = [{
-  id: "session-one", title: prompts[0], turn_count: 4, run_count: 4, model_call_count: 4,
+  id: "session-one", owner_user_id:"user-fixture", owner_label:"Flyang", attention_count:2, latest_attention_run_id:"run-4", title: prompts[0], turn_count: 4, run_count: 4, model_call_count: 4,
   invocation_count: 0, total_tokens: 1000, latest_run_id: "run-4", latest_prompt: prompts[3],
   status: "succeeded", created_at: epoch, updated_at: epoch + 3000,
 }, { id: "session-two", title: prompts[0], turn_count: 1, run_count: 1, model_call_count: 0,
@@ -58,6 +58,8 @@ modelCalls[0].context = {request_estimated_tokens:1000, system_prompt_tokens:80,
 const requestEvidence = {manifest:{boundary:"agent_provider_input_v1",parts:[{kind:"message",index:0,sha256:"fixture-part",bytes:48,redacted:false}]},
   changes:{added:[{}],removed:[],retained:[{},{}]},exact_projection:true,
   transformations:[{sequence:1,reason:"durable_result_reference",before:[{kind:"message",index:0,sha256:"original-part",bytes:40000}],after:[]}]};
+let holdRuns, holdDetail, holdPart, failPart = false;
+const parts = [];
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, "http://localhost");
@@ -66,6 +68,7 @@ const server = createServer(async (request, response) => {
     else if (url.pathname === "/v1/trace/sessions") value = url.searchParams.has("session_id")
       ? sessions.filter(item => item.id === url.searchParams.get("session_id")) : excludeRequested ? [sessions[1]] : sessions;
     else if (url.pathname === "/v1/trace/runs") {
+      if (holdRuns) await holdRuns;
       const items = url.searchParams.get("session_id") === "session-one" ? runs : [otherRun];
       const offset = Number(url.searchParams.get("offset") || 0);
       pageOffsets.push(offset);
@@ -76,7 +79,15 @@ const server = createServer(async (request, response) => {
       value = url.searchParams.has("part") ? {role:"user",text:"Exact input <unsafe>"} : requestEvidence;
     } else if (url.pathname.includes("/requests/")) {
       response.writeHead(404); response.end(); return;
+    } else if (url.pathname === "/v1/trace/runs/other-run/invocation") {
+      const part = url.searchParams.get("part");
+      const id = url.searchParams.get("invocation_id");
+      parts.push([id,part]);
+      if (holdPart) await holdPart;
+      if (failPart) { response.writeHead(503).end(); return; }
+      value = {id,part,value:part==="arguments" ? {test:"requested input"} : {test:"requested output"}};
     } else if (url.pathname.startsWith("/v1/trace/runs/")) {
+      assert.equal(url.searchParams.get("compact"), "true");
       detailRequests.push(url.pathname.split('/').at(-1));
       const run = [...runs, otherRun].find((item) => item.id === url.pathname.split("/").at(-1));
       assert(run);
@@ -87,12 +98,21 @@ const server = createServer(async (request, response) => {
       value = { run: { ...run, last_sequence:allEvents.at(-1)?.sequence || 0, budget: { usage: { total_tokens: run.total_tokens } } },
         usage_ledger:{version:1,physical_attempts:2,usage_unreported_attempts:1,usage_incomplete_attempts:1,materialized_totals_match:true},
         session_title: run.session_title, turn_ordinal: run.turn_ordinal, prompt: run.prompt_preview,
+        diagnostic_events:longTimeline && run.id==="run-3" ? [{sequence:6001,event_type:"error",payload:{}}] : [],
         events: allEvents.filter(event=>event.sequence>after).slice(0,limit), invocations: run.id === "run-3" ? [{
           id:"rejected-call", capability_id:"skill:global:_:document-writer", capability_revision:1,
           tool_name:"skill.document-writer.read", arguments:{resources:[17]}, arguments_digest:"sha256:fixture",
           result:{isError:true, details:{_meta:{exoharness:{execution_error:{phase:"input_validation",submitted:false,retry_scope:"arguments"}}}}},
           status:"completed",outcome_status:"failed",occurrence:1,created_at:epoch,submitted_at:null,completed_at:epoch+10,
         }] : [], model_calls: run.id === "run-1" ? modelCalls : [] };
+      if (run.id === "other-run") {
+        if (holdDetail) await holdDetail;
+        value.invocations = Array.from({length:209},(_,i)=>({
+          id:"call-"+i, capability_id:"mcp_server:fixture",tool_name:"send_file",
+          occurrence:i+1,created_at:epoch+i,completed_at:epoch+400,status:"completed",
+          has_result:true,outcome_status:"success",arguments_digest:"test"
+        }));
+      }
       if (slowNextDetail) {
         slowNextDetail = false;
         value.run.budget.usage.total_tokens = 999;
@@ -104,7 +124,7 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify(value));
     } else {
       const asset = url.pathname === "/trace" ? "trace.html" : url.pathname.replace("/assets/", "");
-      assert(["trace.html", "trace.js", "auth.js", "styles.css"].includes(asset));
+      assert(["trace.html", "trace.js", "auth.js", "styles.css", "management-theme.css", "management-theme.js", "i18n.js"].includes(asset));
       response.writeHead(200, { "content-type": asset.endsWith("css") ? "text/css" : asset.endsWith("js") ? "application/javascript" : "text/html" });
       response.end(await readFile(join(web, asset)));
     }
@@ -144,7 +164,10 @@ try {
     const id = ++sequence; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async (expression) => {
-    const value = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    // Keep an outstanding page operation reachable while CDP awaits it, even
+    // when a large timeline replacement triggers browser garbage collection.
+    const op = /^(selectRun|loadTimelinePage)\(/.test(expression) ? "window.traceTestOperation=" + expression : expression;
+    const value = await cdp("Runtime.evaluate", { expression:op, returnByValue: true, awaitPromise: true });
     if (value.exceptionDetails) throw new Error(value.exceptionDetails.text);
     return value.result.value;
   };
@@ -154,7 +177,8 @@ try {
       if (await evaluate(expression)) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error(`UI condition not reached: ${expression}`);
+    const current = await evaluate("({run:state.selectedRunId,model:state.selectedModelCallId,summary:document.querySelector('#trace-request-summary').textContent})");
+    throw new Error(`UI condition not reached: ${expression} (${JSON.stringify(current)})`);
   };
   await cdp("Runtime.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -168,6 +192,42 @@ try {
   await waitFor("document.querySelector('[data-invocation-id=\"rejected-call\"]') && document.querySelector('#service-label').textContent === '运行轨迹已同步'");
   assert.equal(await evaluate("document.querySelector('#trace-total-tokens').textContent"), "300");
   assert.equal(await evaluate("document.querySelector('#trace-conversation-tokens').textContent"), "1,000");
+  assert.equal(await evaluate("document.querySelector('#trace-owner').textContent"),"Flyang");
+  await evaluate(`document.querySelector('[data-filter="attention"]').click()`);
+  assert.equal(await evaluate("document.querySelectorAll('.trace-run-item').length"),1);
+  await evaluate(`document.querySelector('[data-filter="all"]').click()`);
+  await evaluate(`(()=>{const q=document.querySelector('#trace-search');q.value="flyang";q.dispatchEvent(new Event("input"))})()`);
+  assert.equal(await evaluate("document.querySelectorAll('.trace-run-item').length"),1);
+  await evaluate(`(()=>{const q=document.querySelector('#trace-search');q.value="";q.dispatchEvent(new Event("input"))})()`);
+  assert.equal(await evaluate("document.querySelectorAll('.trace-run-item').length"),2);
+  assert(await evaluate("document.querySelector('#trace-diagnostics').innerText.includes('storyboard type mismatch')"));
+  assert(await evaluate("document.querySelector('#trace-diagnostics').innerText.includes('参数校验失败 · 未执行')"));
+  assert.equal(await evaluate("document.querySelectorAll('#trace-diagnostics unsafe').length"),0);
+  await writeFile(join(output,"diagnosis.png"),Buffer.from((await cdp("Page.captureScreenshot")).data,"base64"));
+  assert.equal(await evaluate("duration({started_at:1,status:'failed'})"),"—");
+  assert.equal(await evaluate("duration({started_at:1,duration_ms:512})"),"512 ms");
+  await evaluate("document.querySelector('.management-theme-toggle').click()");
+  await new Promise(resolve=>setTimeout(resolve,250));
+  await writeFile(join(output,"diagnosis-light.png"),Buffer.from((await cdp("Page.captureScreenshot")).data,"base64"));
+  await evaluate("document.querySelector('.management-theme-toggle').click()");
+  await evaluate("document.querySelector('#trace-only-issues').click()");
+  assert.equal(await evaluate("document.querySelector('#trace-only-issues').getAttribute('aria-pressed')"),"true");
+  assert(await evaluate("document.querySelector('#trace-flow [data-invocation-id]') !== null"));
+  await evaluate(`[...document.querySelectorAll('.diagnostic-row')].find(el=>el.innerText.includes("校验失败")).click()`);
+  assert(await evaluate("document.querySelector('#trace-drawer-diagnostic').textContent.includes('未执行')"));
+  assert.equal(await evaluate("document.querySelector('#trace-result-panel').hidden"),false);
+  await evaluate("document.querySelector('#trace-detail-close').click()");
+  assert(await evaluate("document.querySelector('#trace-detail-next').disabled"));
+  await evaluate("document.querySelector('#trace-only-issues').click()");
+  assert.equal(await evaluate("invocationIssue({journal_outcome_status:'unknown'})"),"结果待核对");
+  assert.equal(await evaluate("invocationIssue({journal_outcome_status:'rejected_before_execution',result:{_host_service_unavailable:1}})"),"服务不可用 · 未执行");
+  assert.equal(await evaluate("invocationIssue({journal_outcome_status:'failed_after_execution',result:{_host_input_rejection:1}})"),"执行后失败");
+  assert.equal(await evaluate("issueDetail({execution:{exit_code:1,stderr:'Error: fixture'}})"),"Exit 1 · Error: fixture");
+  assert.equal(await evaluate("issueDetail({diagnostics:{errors:[{instance_path:'/slides',keyword:'required',missing_field:'title'}]}})"),"/slides · required · title");
+  assert(!(await evaluate("shortDiagnostic('Bearer test-key')")).includes('test-key'));
+  const beforeRefresh=detailRequests.length;
+  await evaluate("window.traceTestOperation=loadRuns(true,true)");
+  assert.equal(detailRequests.length,beforeRefresh,"completed Run is not fetched on background refresh");
   // Stream chunks preserve exact whitespace and stop at every journal boundary.
   assert.equal(await evaluate("document.querySelectorAll('#trace-timeline .trace-step').length"), 6);
   assert.equal(await evaluate("document.querySelector('[data-event-sequence=\"2\"] .trace-step-text').textContent"), streamText);
@@ -337,12 +397,48 @@ try {
   await waitFor("document.querySelector('#trace-request-summary').textContent.includes('历史请求未保存')");
   assert(await evaluate("[...document.querySelectorAll('#trace-facts > div')].find(row=>row.querySelector('dt').textContent==='局部修复（摘要内估算）').querySelector('dd').textContent==='未记录'"), 'old observations are unknown, not zero');
   await evaluate("document.querySelector('#trace-detail-close').click()");
+  let releaseRuns, releaseDetail, releasePart;
+  holdRuns = new Promise(resolve=>releaseRuns=resolve);
+  holdDetail = new Promise(resolve=>releaseDetail=resolve);
   await evaluate("document.querySelector('[data-session-id=\"session-two\"]').click()");
+  await waitFor("document.querySelector('#trace-loading').offsetHeight>0 && document.querySelector('#trace-loading').innerText.includes('正在加载会话')");
+  assert.equal(await evaluate("document.querySelector('#trace-conversation-id').textContent"),"session-two");
+  assert(await evaluate("!document.querySelector('.trace-overview-panel').offsetHeight"));
+  releaseRuns();
+  await waitFor("document.querySelector('#trace-loading').innerText.includes('正在加载执行详情') && document.querySelector('.trace-turn-item')?.offsetHeight>0");
+  const started = Date.now();
+  releaseDetail();
   await waitFor("document.querySelector('#trace-prompt').textContent === '另一个用户的独立会话'");
   assert(await evaluate("(()=>{const top=document.querySelector('.trace-conversation-panel').getBoundingClientRect().top;return top>=0&&top<innerHeight/2})()"), "selecting a session reveals its rounds on mobile");
   assert.equal(await evaluate("document.querySelectorAll('.trace-turn-item').length"), 1);
   assert.equal(await evaluate("document.querySelector('#trace-conversation-tokens').textContent"), "70");
   assert.equal(await evaluate("document.querySelectorAll('#trace-timeline .trace-step').length"), 0, "switching runs removes previous timeline");
+  console.log("209-call summary fixture visible in ms after releasing response",Date.now()-started);
+  assert(await evaluate("document.querySelector('#trace-loading').hidden"));
+  assert.deepEqual(parts,[]);
+  const openPart = focus=>evaluate(`document.querySelector('.trace-flow-node[data-invocation-id="call-0"][data-focus="${focus}"]').click()`);
+  holdPart = new Promise(resolve=>releasePart=resolve);
+  await openPart("result");
+  await waitFor("document.querySelector('#trace-result').textContent.includes('正在加载返回结果')");
+  releasePart();
+  await waitFor("document.querySelector('#trace-result').textContent.includes('requested output')");
+  assert.deepEqual(parts,[["call-0","result"]]);
+  failPart=true;
+  await evaluate("document.querySelector('#trace-arguments-tab').click()");
+  await waitFor("!!document.querySelector('#trace-arguments button')");
+  failPart=false;
+  await evaluate("document.querySelector('#trace-arguments button').click()");
+  await waitFor("document.querySelector('#trace-arguments').textContent.includes('requested input')");
+  await evaluate("document.querySelector('#trace-result-tab').click()");
+  assert.deepEqual(parts.map(item=>item[1]),["result","arguments","arguments"]);
+  await evaluate("document.querySelector('#trace-detail-close').click()");
+  holdPart = new Promise(resolve=>releasePart=resolve);
+  await openPart("call");
+  await waitFor("document.querySelector('#trace-arguments').textContent.includes('正在加载调用参数')");
+  await evaluate("document.querySelector('#trace-detail-close').click()");
+  releasePart();
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(await evaluate("document.querySelector('#trace-arguments').textContent"),"");
   excludeRequested=true;detailRequests.length=0;
   await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/trace?session=session-one&run=run-3` });
   await waitFor("document.querySelector('#trace-prompt')?.textContent === '30s' && document.querySelector('#trace-conversation-id')?.textContent === 'session-one'");
@@ -371,6 +467,11 @@ try {
   assert.equal(await evaluate("state.trace.events.length"),256);
   assert.equal(await evaluate("document.querySelectorAll('#trace-timeline .trace-step').length"),256);
   assert.equal(await evaluate("document.querySelector('#trace-event-next').hidden"),false);
+  await evaluate(`[...document.querySelectorAll('.diagnostic-row')].find(el=>el.innerText.includes('#6001')).click()`);
+  await waitFor("document.querySelector('[data-event-sequence=\"6001\"] details')?.open");
+  assert.equal(await evaluate("state.trace.events.length"),256);
+  await evaluate("loadTimelinePage('prev')");
+  assert.equal(await evaluate("state.trace.events[0].sequence"),1);
   await evaluate("loadTimelinePage('next')");
   assert.equal(await evaluate("state.trace.events[0].sequence"),257);
   assert.equal(await evaluate("state.trace.events.at(-1).sequence"),512);
@@ -405,6 +506,51 @@ try {
   await evaluate(`renderTimeline({...state.trace,run:{...state.trace.run,id:'exception-fixture',last_sequence:1},events:[{sequence:1,event_type:'execution_exception',created_at:Date.now(),payload:{severity:'warning',source:'tool',recoverable:true,receipt_state:'FailedAfterExecution',diagnostic_reference:'original invocation receipt'}}],invocations:[]})`);
   assert(await evaluate("document.querySelector('[data-event-sequence=\"1\"]').classList.contains('trace-step-error')"),'recoverable exception is clearly highlighted in Trace');
   assert(await evaluate("document.querySelector('[data-event-sequence=\"1\"]').textContent.includes('可纠正异常')"));
+  await evaluate(`renderDiagnostics({...state.trace,run:{status:"succeeded"},invocations:[],events:[{sequence:4,event_type:"input_rejected",payload:{tool:"sample",result:{diagnostics:{message:"retained diagnostic"}}}}]})`);
+  assert(await evaluate("document.querySelector('#trace-diagnostics').textContent.includes('已完成，过程中出现异常')"));
+  assert(await evaluate("document.querySelector('#trace-diagnostics').textContent.includes('retained diagnostic')"));
+  // Historical cross-page execution stop after successful discovery only.
+  await evaluate(`window.testDiagnosis = {
+    run:{id:"fixture",status:"failed",error:"generic failure",execution_evidence:{
+      assistant_name:"Fixture director",revision:2,successful_executions:0,unknown_receipts:0,
+      capabilities:["skill:global:_:stage","mcp_server:global:_:media","tool:native:catalog"],
+      skills_read:["skill:global:_:stage"],searches:3,empty_searches:0
+    }},
+    events:[], diagnostic_events:[{sequence:646,event_type:"execution_exception",payload:{source:"engine",reason:"MissingExecution"}}],
+    invocations:["search_capabilities","read_skill","search_capabilities","activate_tools","workspace_list"].map((tool_name,i)=>({tool_name,id:"x"+i,outcome_status:"success"})),
+    model_calls:[{...state.trace.model_calls[0],status:"succeeded",output:{answer:"Need audio <unsafe> Bearer exampleSecret"}}]
+  };renderDiagnostics(testDiagnosis)`);
+  const diagnosisText=await evaluate("document.querySelector('#trace-diagnostics').innerText");
+  for(const part of ["只完成了准备操作","Fixture director","本轮可用技能","stage","本轮 MCP 服务","media","search_capabilities × 2","workspace_list","Need audio","#646"]) assert(diagnosisText.includes(part),part);
+  assert(!/exampleSecret|generic failure|缺少执行结果|tool:native:catalog/.test(diagnosisText));
+  assert.equal(await evaluate("document.querySelectorAll('#trace-diagnostics unsafe').length"),0);
+  await evaluate("document.querySelector('.diagnostic-heading button').click()");
+  assert(await evaluate("document.querySelector('#trace-drawer-diagnostic').textContent.includes('只完成了准备操作')"));
+  await evaluate("document.querySelector('#trace-detail-close').click()");
+  await evaluate("testDiagnosis.run.execution_evidence.empty_searches=3;renderDiagnostics(testDiagnosis)");
+  assert(await evaluate("document.querySelector('#trace-diagnostics').innerText.includes('检索均未命中')"));
+  await evaluate("testDiagnosis.invocations.push({id:'denied',tool_name:'sample',outcome_status:'failed',result:{_host_authorization_denied:1}});renderDiagnostics(testDiagnosis)");
+  assert(await evaluate("document.querySelector('.trace-explanation strong').textContent.includes('授权不足')"));
+  await evaluate("testDiagnosis.diagnostic_events[0].payload.missing_step='workflow';renderDiagnostics(testDiagnosis)");
+  assert(await evaluate("document.querySelector('.trace-explanation strong').textContent.includes('工作流仍有必需步骤')"));
+  await evaluate("testDiagnosis.invocations=[];delete testDiagnosis.run.execution_evidence;delete testDiagnosis.diagnostic_events[0].payload.missing_step;renderDiagnostics(testDiagnosis)");
+  assert(await evaluate("document.querySelector('.trace-explanation strong').textContent.includes('仍未满足执行要求')"));
+  assert.equal(await evaluate("executionDiagnosis({...testDiagnosis,run:{status:'succeeded'}})"),null);
+  await evaluate(`testDiagnosis.diagnostic_events[0].payload={source:'engine',reason:'ModelIncomplete',model_error:{kind:'OutputLimit'}};
+    testDiagnosis.model_calls=[{status:'failed',model:'fixture-llm',usage:{input_tokens:13348,output_tokens:4096}}];
+    renderDiagnostics(testDiagnosis)`);
+  const outputLimitText=await evaluate("document.querySelector('#trace-diagnostics .trace-explanation').textContent");
+  assert.match(outputLimitText,/单次输出达到上限/);
+  assert.match(outputLimitText,/4,?096/);
+  assert.match(outputLimitText,/13,?348/);
+  assert.doesNotMatch(outputLimitText,/服务不可用|授权不足/);
+  await evaluate("renderDiagnostics(state.trace)");
+  await evaluate("window.savedFetch = window.fetch; window.fetch = async()=>{throw Error('offline')}; void selectRun('run-2')");
+  await waitFor("!document.querySelector('#trace-load-error').hidden");
+  assert(await evaluate("getComputedStyle(document.querySelector('.trace-overview-panel')).display === 'none'"));
+  await evaluate("window.fetch = window.savedFetch; void selectRun('run-2')");
+  await waitFor("state.trace.run.id === 'run-2' && !document.querySelector('#trace-content').hasAttribute('data-unavailable')");
+  assert(await evaluate("document.querySelector('#trace-load-error').hidden"));
   assert.deepEqual(errors, []);
   console.log(`Trace stream aggregation, raw events, boundaries, refresh state, session grouping, totals, user isolation and mobile layout passed. Screenshots: ${output}`);
 } finally {

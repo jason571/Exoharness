@@ -32,12 +32,7 @@ pub(crate) async fn send(
     sink: &mut dyn TextSink,
 ) -> Result<Value> {
     let mut response = transport::checked(
-        client
-            .post(wire.url)
-            .headers(wire.headers)
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .json(&wire.body),
+        transport::chat_request(client, wire)?.header("accept", "text/event-stream"),
     )
     .await?;
     let mime = response

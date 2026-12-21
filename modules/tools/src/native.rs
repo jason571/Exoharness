@@ -11,11 +11,26 @@ fn tool(name: &str, description: &str, properties: serde_json::Value, required: 
         input_schema: json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
     }
 }
+pub(crate) fn result_reader() -> Tool {
+    tool(
+        exoharness_contracts::execution::RESULT_READER,
+        "Read an exact saved string from an earlier successful read-only tool receipt in this user's current session. Use run_id, invocation_id and JSON pointer from a persisted_result_reference. This does not call the original service or execute code. offset/limit count Unicode characters; query finds a literal occurrence at or after offset. For a specific missing fact use query with a short limit. Do not page through a whole document unless explicitly requested. Never reread visible ranges. For completed sandbox publications /files lists only matching public filenames and metadata, not workspace contents. Authorization and the original capability revision are rechecked.",
+        json!({
+            "run_id":{"type":"string","minLength":1,"maxLength":200},
+            "invocation_id":{"type":"string","minLength":1,"maxLength":200},
+            "pointer":{"type":"string","maxLength":4096},
+            "offset":{"type":"integer","minimum":0},
+            "limit":{"type":"integer","minimum":1,"maximum":8000},
+            "query":{"type":"string","minLength":1,"maxLength":200}
+        }),
+        &["run_id", "invocation_id", "pointer"],
+    )
+}
 pub(crate) fn base() -> Vec<Tool> {
     vec![
         tool(
             "search_capabilities",
-            "Discover metadata, then load selected tools. Use kind=capability to choose an authorized service by task; then kind=tool with capability_id to inspect only that service. If a Skill supplies exact tool names, find them together with names (raw or activation names); no full-catalog scan is needed. kind=skill finds instructions. Empty unscoped queries return a service index, not every tool. Matching is lexical: a miss is not global unavailability. Use next_page arguments unchanged for pagination; changing query/scope starts a new search. Results have exact activation names but no parameter schemas. Does not execute or load tools.",
+            "Use only for missing metadata. Skip when the Skill or index already supplies names. Use kind=tool with capability_id or batch names. kind=skill finds instructions. kind=capability lists services. A lexical miss is inconclusive. Follow next_page unchanged. Search never grants access or executes.",
             json!({"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0},"cursor":{"type":"string","maxLength":100},"kind":{"type":"string","enum":["tool","skill","capability"]},"capability_id":{"type":"string","minLength":1,"description":"Only with kind=tool: exact executable service ID returned by the authorized capability index. Omit for kind=skill or kind=capability. Never use a Skill ID here."},"names":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1}}}),
             &["query"],
         ),
@@ -27,8 +42,8 @@ pub(crate) fn base() -> Vec<Tool> {
         ),
         tool(
             "activate_tools",
-            "Load exact authorized executable names from discovery or host workspace guidance; known native names need no further search. Batch current-stage tools in one selection. Use mode=add to retain previously loaded entry tools when adding a dependency. Default mode=replace replaces the loaded set. Already loaded tools need no selection. Do not load unrelated tools or a whole provider. A raw MCP name must resolve uniquely. Skill IDs are never executable. Base discovery stays available. Loading only supplies descriptions and live JSON Schemas; it never executes.",
-            json!({"names":{"type":"array","description":"Exact executable tool names from kind=tool results, NOT service/capability IDs or Skill IDs. A service index ID belongs in search_capabilities.capability_id first. Select only current-stage tools.","items":{"type":"string"},"maxItems":32,"uniqueItems":true},"mode":{"type":"string","enum":["add","replace"],"default":"replace"}}),
+            "Load exact authorized executable names from discovery or host workspace guidance; known native names need no further search. Batch current-stage tools in one selection. Use mode=add to retain previously loaded entry tools when adding a dependency. Default replaces the loaded set except when this batch also calls a loaded tool or reselects already loaded names after a Skill read, then it adds. Use replace only when retiring prior tools. Already loaded tools need no selection. Do not load unrelated tools or a whole provider. A raw MCP name must resolve uniquely. Skill IDs are never executable. Base discovery stays available. Loading only supplies descriptions and live JSON Schemas; it never executes.",
+            json!({"names":{"type":"array","description":"Exact executable tool names from kind=tool results, NOT service/capability IDs or Skill IDs. Use activation_names from the index directly. Select only current-stage tools.","items":{"type":"string"},"maxItems":32,"uniqueItems":true},"mode":{"type":"string","enum":["add","replace"]}}),
             &["names"],
         ),
     ]
@@ -36,11 +51,11 @@ pub(crate) fn base() -> Vec<Tool> {
 pub(crate) fn sandbox_tool() -> Tool {
     let mut result = tool(
         "sandbox_run",
-        "隔离沙盒执行 Python、Shell、JavaScript、TypeScript：计算、数据处理、绘图、图表、网页和文档生成。Execute code only in the isolated, network-disabled OCI sandbox. Never executes on the host. Before processing a generated or uploaded file, import its persisted artifact_id using workspace_import and read the local relative path: URL downloads, DNS and network requests cannot work here. Use a native artifact_id beginning artifact- from _host_saved_artifacts or _host_delivered_artifacts; a remote job_id or URL is not an artifact_id. Result retrieval may still return only a URL. In that case use an authorized service that accepts the existing URL, or report the missing handoff; never download URLs in code or regenerate successful media. For saved task files supply workspace_id and expected_revision, omit files and reuse the saved entrypoint; edit source with workspace_edit first. Without workspace_id, files creates a new task workspace. Writable /work and /workspace are aliases. An authorized Skill package is read-only at /skill and /work/skill; use entrypoint skill/scripts/... for its scripts. Returned workspace revision includes generated files, even after script failure. output_files publishes only final requested files; omit it for intermediate steps or checks. No package installation. Host waits and forwards cancellation, not model polling.",
+        "隔离沙盒执行 Python、Shell、JavaScript、TypeScript：计算、数据处理、绘图、图表、网页和文档生成。For new inline code call sandbox_run with files directly; no workspace_create is needed. For an existing workspace save source with workspace_edit first, then run without files. Execute code only in the isolated, network-disabled OCI sandbox. Never executes on the host. Before processing a generated or uploaded file, import its persisted artifact_id using workspace_import and read the local relative path: URL downloads, DNS and network requests cannot work here. Use a native artifact_id beginning artifact- from _host_saved_artifacts or _host_delivered_artifacts; a remote job_id or URL is not an artifact_id. Result retrieval may still return only a URL. In that case use an authorized service that accepts the existing URL, or report the missing handoff; never download URLs in code or regenerate successful media. For saved task files supply workspace_id and expected_revision, omit files and reuse the saved entrypoint; edit source with workspace_edit first. Without workspace_id, files creates a new task workspace. Writable /work and /workspace are aliases. An authorized Skill package is read-only at /skill and /work/skill; use entrypoint skill/scripts/... for its scripts. Returned workspace revision includes generated files, even after script failure. output_files publishes only final requested files; omit it for intermediate steps or checks. No package installation. Host waits and forwards cancellation, not model polling.",
         json!({
             "runtime":{"type":"string","enum":["python","shell","javascript","typescript"],"description":"Node .js/.mjs/.cjs uses javascript, never python or node. Python .py uses python, .sh uses shell, .ts/.mts/.cts uses typescript."},
             "entrypoint":{"type":"string","minLength":1,"description":"Safe saved relative path matching runtime. Packaged Skill scripts use skill/scripts/...; no absolute paths. Arguments refer to task files in the same saved workspace."},
-            "files":{"type":"object","additionalProperties":{"type":"string"},"maxProperties":128},
+            "files":{"type":"object","additionalProperties":{"type":"string"},"maxProperties":128,"description":"New-workspace mode only: provide source here and omit workspace_id/expected_revision. For an existing workspace, first save these exact files with workspace_edit, then run without files using the returned revision."},
             "skill_id":{"type":"string","description":"Only for creation with new files. Omit when workspace_id is present: the saved workspace already binds its immutable Skill revision."},
             "workspace_id":{"type":"string","pattern":"^[a-f0-9]{64}$"},
             "expected_revision":{"type":"integer","minimum":1},
@@ -53,8 +68,8 @@ pub(crate) fn sandbox_tool() -> Tool {
     // Model-visible alternatives must match the execution backend. A source
     // upload and an existing-workspace invocation are distinct operations.
     result.input_schema["oneOf"] = json!([
-        {"title":"Run existing saved files","required":["workspace_id","expected_revision"],"properties":{"files":{"maxProperties":0}},"not":{"required":["skill_id"]}},
-        {"title":"Create and run new files","required":["files"],"properties":{"files":{"minProperties":1}},"not":{"anyOf":[{"required":["workspace_id"]},{"required":["expected_revision"]}]}}
+        {"title":"Run existing saved files","description":"If new source was supplied with a workspace_id, preserve that source exactly: activate workspace_edit with mode=add, save files using the existing workspace_id and expected_revision, then sandbox_run at the returned revision with files and skill_id omitted. Changing script contents cannot fix an input-mode conflict.","required":["workspace_id","expected_revision"],"properties":{"files":{"maxProperties":0}},"not":{"required":["skill_id"]}},
+        {"title":"Create and run new files","description":"Provide files, runtime, entrypoint and output_files in sandbox_run directly. Omit workspace_id and expected_revision. Do not create another workspace to replace an existing saved project.","required":["files"],"properties":{"files":{"minProperties":1}},"not":{"anyOf":[{"required":["workspace_id"]},{"required":["expected_revision"]}]}}
     ]);
     result
 }
@@ -83,7 +98,7 @@ pub(crate) fn sandbox_tools() -> Vec<Tool> {
         ),
         tool(
             "workspace_create",
-            "Create a private persistent task workspace. No code executes. Reuse its exact ID/revision for source edits, sandbox_run, checks and final publication. Optional skill_id binds an authorized immutable package; ordinary calculations need no Skill.",
+            "Create an empty persistent workspace. For authored source load workspace_edit together: create, save exact files with workspace_edit, then sandbox_run without files. sandbox_run.output_files already publishes successful outputs. For new inline code call sandbox_run directly instead. No code executes here. Reuse the exact ID/revision. Optional skill_id binds an authorized immutable package; ordinary calculations need no Skill.",
             json!({"skill_id":{"type":"string"}}),
             &[],
         ),
@@ -101,7 +116,7 @@ pub(crate) fn sandbox_tools() -> Vec<Tool> {
         ),
         tool(
             "workspace_publish",
-            "Publish existing final task files from expected_revision without rerunning code. Only requested final files become download/preview artifacts. Intermediates remain private. Paths are relative to this task, never host paths or arbitrary URLs.",
+            "Publish existing files without rerunning code when they are not yet delivered, publication failed, or the user explicitly requested republishing. A successful sandbox_run receipt with artifacts already published those files: return its existing links without another publication. Only requested final files become download/preview artifacts. Intermediates remain private. Paths are relative to this task, never host paths or arbitrary URLs.",
             json!({"workspace_id":id,"expected_revision":revision,"output_files":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string"}}}),
             &["workspace_id", "expected_revision", "output_files"],
         ),

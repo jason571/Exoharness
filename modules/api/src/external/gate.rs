@@ -92,18 +92,8 @@ async fn authorize(
             .get("x-exoharness-user-name")
             .map(decode)
             .transpose()?;
-        let device = headers
-            .get("x-exoharness-device-id")
-            .map(decode)
-            .transpose()?;
         work(state, move |s| {
-            s.external_backend_grant(
-                &client,
-                &token,
-                &subject,
-                name.as_deref(),
-                device.as_deref(),
-            )
+            s.external_backend_grant(&client, &token, &subject, name.as_deref(), None)
         })
         .await?
         .ok_or_else(|| {
@@ -127,10 +117,11 @@ async fn authorize(
     let scope = match (&method, parts.as_slice()) {
         (&Method::GET, ["me"]) => "identity:read",
         (&Method::POST, ["sessions"]) => "sessions:write",
+        (&Method::POST, ["chat"] | ["runs"]) => "sessions:write",
         (&Method::GET, ["sessions", _]) => "sessions:read",
         (&Method::POST, ["sessions", _, "turns"]) => "sessions:write",
-        (&Method::PUT, ["sessions", _, "device"]) => "sessions:write",
         (&Method::GET, ["runs", _, "events"]) => "runs:read",
+        (&Method::GET, ["runs"] | ["runs", _]) => "runs:read",
         (&Method::POST, ["runs", _, "cancel"]) => "runs:cancel",
         _ => {
             return Err(IdentityError::new(
@@ -140,7 +131,11 @@ async fn authorize(
             ));
         }
     };
-    if !grant.scopes.iter().any(|s| s == scope) {
+    if !grant.scopes.iter().any(|s| s == scope)
+        || (method == Method::POST
+            && matches!(parts.as_slice(), ["chat"] | ["runs"])
+            && !grant.scopes.iter().any(|s| s == "runs:read"))
+    {
         return Err(IdentityError::new(
             StatusCode::FORBIDDEN,
             "insufficient_scope",
@@ -148,6 +143,39 @@ async fn authorize(
         ));
     }
     assistant(state, &grant.assistant_id).await?;
+    if matches!(parts.as_slice(), ["runs"] | ["runs", _])
+        && (grant.require_device_id || grant.device_id.is_some())
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "not_authorized",
+            "此凭证不能访问一次性任务",
+        )
+        .into());
+    }
+    if let ["runs", rid, ..] = parts.as_slice()
+        && (rid.starts_with("task-run-") || parts.len() == 2)
+    {
+        if grant.require_device_id || grant.device_id.is_some() {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "not_authorized",
+                "此凭证不能访问一次性任务",
+            )
+            .into());
+        }
+        let (client, owner, assistant, rid) = (
+            grant.client_id.clone(),
+            grant.user_id.clone(),
+            grant.assistant_id.clone(),
+            (*rid).to_owned(),
+        );
+        storage(state.api.execution.0.clone(), move |s| {
+            s.external_run(&client, &owner, &assistant, &rid)
+        })
+        .await?;
+        return Ok(grant);
+    }
     let session = match parts.as_slice() {
         ["sessions", sid, ..] => Some((*sid).to_owned()),
         ["runs", rid, ..] => {

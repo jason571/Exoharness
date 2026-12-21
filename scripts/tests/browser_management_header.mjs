@@ -5,8 +5,8 @@ import { resolve } from 'node:path';
 import { browser, until } from './support/browser.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const pages = { '/overview': 'overview.html', '/services': 'index.html', '/imports': 'imports.html', '/models': 'models.html', '/agents': 'agents.html', '/external-applications': 'external-applications.html', '/external-conversations': 'external-conversations.html', '/knowledge': 'knowledge.html', '/trace': 'trace.html', '/audit': 'audit.html', '/users': 'users.html', '/security': 'security.html', '/chat': 'portal-chat.html' };
-const navigation = ['/overview', '/services', '/imports', '/models', '/agents', '/external-applications', '/knowledge', '/trace', '/audit', '/users'];
+const pages = { '/overview': 'overview.html', '/services': 'index.html', '/imports': 'imports.html', '/models': 'models.html', '/agents': 'agents.html', '/external-applications': 'external-applications.html', '/external-conversations': 'external-conversations.html', '/knowledge': 'knowledge.html', '/evolution': 'evolution.html', '/trace': 'trace.html', '/audit': 'audit.html', '/users': 'users.html', '/security': 'security.html', '/chat': 'portal-chat.html' };
+const navigation = ['/overview', '/services', '/imports', '/models', '/agents', '/external-applications', '/knowledge', '/evolution', '/trace', '/audit', '/users'];
 let role = 'admin';
 const server = createServer(async (req, res) => {
   try {
@@ -17,7 +17,7 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ role, authentication_enabled: true }));
     } else if (req.url?.startsWith('/assets/')) {
       const name = req.url.slice('/assets/'.length);
-      if (!['auth.js', 'styles.css', 'management.css', 'management-theme.js', 'management-theme.css', 'external-applications.css', 'i18n.js'].includes(name)) { res.writeHead(404).end(); return; }
+      if (!['auth.js', 'styles.css', 'management.css', 'management-theme.js', 'management-theme.css', 'external-applications.css', 'evolution.css', 'i18n.js'].includes(name)) { res.writeHead(404).end(); return; }
       res.setHeader('content-type', name.endsWith('.css') ? 'text/css' : 'text/javascript');
       res.end(await readFile(resolve(root, 'web', name)));
     } else if (pages[req.url]) {
@@ -110,16 +110,17 @@ try {
   await until(() => chrome.evaluate('!!document.querySelector(".ui-language-switch")'), 'chat language selector');
   await chrome.evaluate(`const button=document.createElement('button');button.textContent='交付';button.className='delivery-toggle';document.querySelector('.chat-header-actions').append(button);`);
   assert.equal(await chrome.evaluate(`document.querySelector('.delivery-toggle').getBoundingClientRect().right <= document.querySelector('.ui-language-switch').getBoundingClientRect().x`), true, 'late chat action stays left of language');
-  role = 'readonly';
+  role = 'chat';
   await chrome.send('Page.navigate', { url: `${base}/services` });
-  await until(() => chrome.evaluate('window.ExoAuth?.session?.role === "readonly"'), 'read-only account');
-  assert.deepEqual(await chrome.evaluate('[...document.querySelectorAll(".main-nav>a")].map(e=>e.getAttribute("href"))'), ['/services', '/imports', '/models', '/audit'], 'administrator-only links are not granted to read-only users');
+  await until(() => chrome.evaluate('window.ExoAuth?.session?.role === "chat"'), 'read-only account');
+  assert.deepEqual(await chrome.evaluate('[...document.querySelectorAll(".main-nav>a")].map(e=>e.getAttribute("href"))'), ['/services'], 'only the services page accepts the read-only role');
+  assert.equal(await chrome.evaluate('!!document.querySelector(".page-search,.page-finder")'),false);
   await chrome.evaluate(`document.querySelector('.mobile-nav-toggle').click();`);
   assert.equal(await chrome.evaluate('document.body.classList.contains("mobile-menu-open")'), true, 'mobile menu still opens');
   await chrome.evaluate(`document.querySelector('.mobile-nav-close').click();`);
   assert.equal(await chrome.evaluate('document.body.classList.contains("mobile-menu-open")'), false, 'mobile menu still closes');
   assert.deepEqual(chrome.errors, []);
-  console.log('PASS: left sidebar across 10 pages, two languages and 6 widths; persistent collapse, keyboard, icon labels, fixed top controls, mobile drawer and read-only authorization.');
+  console.log('PASS: left sidebar across 13 pages, two languages and 6 widths; persistent collapse, keyboard, icon labels, fixed top controls, mobile drawer and read-only authorization.');
 } finally {
   await chrome.close();
   await new Promise(resolve => server.close(resolve));

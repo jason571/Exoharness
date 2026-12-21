@@ -4,6 +4,30 @@
 
 //! Only a trusted before-execution schema receipt permits model correction.
 use crate::{EngineState, Receipt, ReceiptState};
+use exoharness_contracts::model::Message;
+use exoharness_core::context::JournalEntry;
+use serde_json::json;
+
+pub(crate) fn guidance(state: &EngineState) -> Option<Message> {
+    let (id, tool, result) = state.entries.iter().rev().find_map(|entry| match entry {
+        JournalEntry::ToolExchange {
+            invocation_id,
+            tool,
+            result,
+            ..
+        } => Some((invocation_id, tool, result)),
+        _ => None,
+    })?;
+    if result["_host_input_rejection"] != 1 || result["code_executed"] != false {
+        return None;
+    }
+    Some(Message::RuntimeData {
+        text: json!({
+            "host_input_repair":{"invocation_id":id,"tool":tool,"diagnostics":result["diagnostics"]},
+            "guidance":"The preceding proposal was rejected before execution. Correct the fields identified by the schema paths. For alternative input modes, choose one complete valid mode and follow its declared description; changing unrelated source code cannot fix a mode conflict. Preserve authored inputs and completed results. Loading a needed authorized tool with mode=add is allowed; this diagnostic grants no new permissions. Do not resubmit unchanged invalid input."
+        }).to_string(),
+    })
+}
 
 pub(crate) fn admit(state: &mut EngineState, receipt: &Receipt) -> bool {
     if receipt.state != ReceiptState::RejectedBeforeExecution

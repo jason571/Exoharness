@@ -10,7 +10,7 @@ use serde_json::Value;
 pub(super) async fn chat_configuration(
     State(state): State<ConfigurationState>,
 ) -> Result<Json<Value>, ApiError> {
-    let Json(catalog) = catalog(State(state)).await?;
+    let Json(catalog) = read(state, false).await?;
     let selected = catalog
         .pointer("/default_models/llm")
         .and_then(Value::as_str)
@@ -28,9 +28,13 @@ pub(super) async fn chat_configuration(
 
 pub(super) async fn catalog(
     State(state): State<ConfigurationState>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
+    read(state, query.get("versioned").is_some_and(|v| v == "true")).await
+}
+async fn read(state: ConfigurationState, versioned: bool) -> Result<Json<Value>, ApiError> {
     let models = state.models.clone();
-    let catalog = tokio::task::spawn_blocking(move || models.refresh())
+    let (catalog, revision) = tokio::task::spawn_blocking(move || models.versioned_catalog())
         .await
         .map_err(|_| {
             ApiError(
@@ -49,9 +53,14 @@ pub(super) async fn catalog(
     let callable = state
         .runtime
         .as_ref()
-        .and_then(|runtime| runtime.speech_models().ok())
+        .map(|_| {
+            exoharness_model_runtime::ModelRuntime::speech_models_from_catalog(&catalog, revision)
+        })
         .unwrap_or_default();
     let mut catalog = catalog;
+    if versioned {
+        catalog["revision"] = serde_json::json!(revision);
+    }
     catalog["model_capabilities"]=serde_json::json!(catalog["models"].as_array().into_iter().flatten()
         .filter(|model|model["model_type"].as_str().unwrap_or("llm")!="llm")
         .map(|model|serde_json::json!({"name":model["name"],"model_type":model["model_type"],"agent_callable":callable.iter().any(|m|model["name"]==m.name)})).collect::<Vec<_>>());

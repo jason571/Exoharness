@@ -21,6 +21,7 @@ pub struct Binding {
     pub tool: Tool,
 }
 pub struct Catalog {
+    pub(crate) user_policy: Option<exoharness_identity::UserCapabilityPolicy>,
     pub(crate) profile: Value,
     pub(crate) records: BTreeMap<String, StoredCapability>,
     pub(crate) bindings: BTreeMap<String, Binding>,
@@ -28,6 +29,8 @@ pub struct Catalog {
     pub(crate) read: BTreeSet<(String, String)>,
     pub(crate) discovery_key: Option<String>,
     execution_selected: bool,
+    context_reader: bool,
+    pub(crate) retain_batch: bool,
     pub(crate) model_choices: BTreeMap<String, exoharness_model_runtime::SpeechModel>,
 }
 impl Catalog {
@@ -43,6 +46,7 @@ impl Catalog {
             .views(access, 1000)
             .map_err(|_| ToolError::Storage)?;
         let mut catalog = Self {
+            user_policy: None,
             profile,
             records: BTreeMap::new(),
             bindings: BTreeMap::new(),
@@ -50,8 +54,33 @@ impl Catalog {
             read: BTreeSet::new(),
             discovery_key: None,
             execution_selected: false,
+            context_reader: false,
+            retain_batch: false,
             model_choices: BTreeMap::new(),
         };
+        let tool = native::result_reader();
+        catalog.bindings.insert(
+            tool.name.clone(),
+            Binding {
+                capability: CATALOG_ID.into(),
+                revision: 1,
+                raw_name: tool.name.clone(),
+                tool,
+            },
+        );
+        let requested: Vec<_> = views
+            .iter()
+            .filter(|v| {
+                matches!(v.capability.manifest.spec, CapabilitySpec::McpServer(_))
+                    && admission::granted(v)
+                    && admission::allowed(&catalog.profile, "mcp", &v.capability.id)
+            })
+            .map(|v| (v.capability.id.clone(), v.capability.revision))
+            .collect();
+        let mut discovered = registry
+            .0
+            .discovered_batch(access, &requested)
+            .map_err(|_| ToolError::Storage)?;
         for view in views {
             let record = &view.capability;
             let kind = match record.manifest.spec {
@@ -64,16 +93,15 @@ impl Catalog {
                 continue;
             }
             if let CapabilitySpec::McpServer(_) = record.manifest.spec {
-                for value in registry
-                    .0
-                    .discovered_tools(access, &record.id)
-                    .map_err(|_| ToolError::Storage)?
-                {
+                let Some(tools) = discovered.remove(&record.id) else {
+                    continue;
+                };
+                for value in tools {
                     let raw = value["name"].as_str().ok_or(ToolError::Storage)?;
                     let name = public_name(&record.id, raw);
                     let tool = Tool {
                         name: name.clone(),
-                        description: value["description"].as_str().unwrap_or("").into(),
+                        description: crate::mcp_input::description(&value),
                         input_schema: value["inputSchema"].clone(),
                     };
                     catalog.bindings.insert(
@@ -104,6 +132,9 @@ impl Catalog {
         }
         Ok(catalog)
     }
+    pub fn retain_batch_tools<'a>(&mut self, remaining: impl Iterator<Item = &'a str>) {
+        self.retain_batch = remaining.into_iter().any(|n| self.active.contains(n));
+    }
     pub fn schemas(&self) -> Vec<Tool> {
         let mut tools = native::base();
         tools.extend(
@@ -111,6 +142,19 @@ impl Catalog {
                 .iter()
                 .filter_map(|name| self.bindings.get(name).map(|b| b.tool.clone())),
         );
+        self.contextual_schemas(tools)
+    }
+    pub fn set_result_reader_context(&mut self, enabled: bool) {
+        self.context_reader = enabled;
+    }
+    pub fn contextual_schemas(&self, mut tools: Vec<Tool>) -> Vec<Tool> {
+        let name = exoharness_contracts::execution::RESULT_READER;
+        if self.context_reader
+            && !tools.iter().any(|tool| tool.name == name)
+            && let Some(binding) = self.bindings.get(name)
+        {
+            tools.push(binding.tool.clone());
+        }
         tools
     }
     /// A declared entry phase only narrows the model view, never dispatch grants.
@@ -133,7 +177,10 @@ impl Catalog {
     pub fn binding(&self, name: &str) -> Option<Binding> {
         self.bindings
             .get(name)
-            .filter(|_| self.active.contains(name))
+            .filter(|_| {
+                self.active.contains(name)
+                    || self.context_reader && name == exoharness_contracts::execution::RESULT_READER
+            })
             .cloned()
             .or_else(|| {
                 native::base()
@@ -244,9 +291,23 @@ impl Catalog {
     /// Preserve historical replace semantics; explicit add avoids unloading
     /// an already selected dependency while adding a related stage tool.
     pub fn activate_with_mode(&mut self, names: &[String], mode: &str) -> Result<Value> {
-        self.active = self.selection(names, mode)?;
-        self.execution_selected |= !names.is_empty();
-        Ok(json!({"loaded":self.active,"mode":mode,"executed":false}))
+        let selection = self.selection(names, mode)?;
+        Ok(self.commit_selection(selection, mode, true))
+    }
+    pub(crate) fn commit_selection(
+        &mut self,
+        selection: BTreeSet<String>,
+        mode: &str,
+        explicit: bool,
+    ) -> Value {
+        self.active = selection;
+        self.execution_selected |= explicit
+            && self.active.iter().any(|name| {
+                self.bindings
+                    .get(name)
+                    .is_some_and(|binding| binding.capability != CATALOG_ID)
+            });
+        json!({"loaded":self.active,"mode":mode,"executed":false})
     }
     /// Validate the entire proposed selection before reading a package or
     /// mutating its loaded state. Used by the combined read-and-load operation.

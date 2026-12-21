@@ -15,7 +15,7 @@ use exoharness_database::OptionalExtension;
 use exoharness_database::params;
 impl AuthStore {
     pub fn assistant_reference_count(&self, id: &str) -> Result<i64, AuthError> {
-        Ok(self.connection()?.query_row("SELECT (SELECT COUNT(*) FROM auth_users WHERE COALESCE(NULLIF(btrim(default_agent_profile_id), ''), ?1)=?2) + (SELECT COUNT(*) FROM auth_external_applications WHERE deleted_at IS NULL AND configuration_json::jsonb->>'assistant_id'=?2)",params![DEFAULT_AGENT_PROFILE_ID,id],|row|row.get(0))?)
+        Ok(self.connection()?.query_row("SELECT (SELECT COUNT(*) FROM auth_users WHERE COALESCE(NULLIF(btrim(default_agent_profile_id), ''), ?1)=?2) + (SELECT COUNT(*) FROM auth_user_assistant_choices WHERE assistant_id=?2) + (SELECT COUNT(*) FROM auth_external_applications WHERE deleted_at IS NULL AND configuration_json::jsonb->>'assistant_id'=?2)",params![DEFAULT_AGENT_PROFILE_ID,id],|row|row.get(0))?)
     }
     pub fn authenticate_user(
         &self,

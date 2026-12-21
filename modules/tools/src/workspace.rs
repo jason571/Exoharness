@@ -126,10 +126,13 @@ impl ToolRuntime {
                 .map_err(task_error)?;
             let outputs = serde_json::from_value(input["output_files"].clone())
                 .map_err(|_| ToolError::Input("output_files 必须为数组".into()))?;
-            let artifacts = self
+            let (artifacts, tables) = self
                 .publish_outputs(&owner, &session, run, view.path(), outputs)
                 .await?;
             let mut receipt = workspace_receipt(snapshot, true, artifacts);
+            if !tables.is_empty() {
+                receipt.value["published_tables"] = json!(tables);
+            }
             receipt.value["_host_publication_complete"] = json!(true);
             return Ok(receipt);
         }

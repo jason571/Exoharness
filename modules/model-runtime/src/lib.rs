@@ -6,8 +6,12 @@
 //! HTTP is asynchronous, bounded, cancellable and has exactly one attempt.
 mod adapters;
 mod diagnostics;
+pub mod embedding;
+pub mod history_provider;
 mod errors;
 mod service;
+mod visual;
+pub use visual::{VisualInput, VisualUrl};
 mod streaming;
 mod synthesis;
 mod transcription;

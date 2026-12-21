@@ -144,6 +144,7 @@ impl PostgresStore {
         tx.batch_execute(include_str!(
             "../../migrations/0003_capability_discovery.sql"
         ))?;
+        tx.batch_execute(include_str!("../../migrations/0012_evaluation_identity.sql"))?;
         tx.commit()?;
         Ok(())
     }

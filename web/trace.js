@@ -3,12 +3,12 @@
 // Commercial licensing: contact flyangqn@gmail.com.
 
 const $ = (selector) => document.querySelector(selector);
-const state = { sessions: [], runs: [], runPageOffset: 0, trace: null, selectedSessionId: null, selectedRunId: null, selectedInvocationId: null, selectedModelCallId: null, selectedRunDetail: false, selectedFocus: null, returnFocus: null, search: "", loading: false, sessionLoadVersion: 0, traceLoadVersion: 0 };
+const state = { sessions: [], runs: [], runPageOffset: 0, trace: null, selectedSessionId: null, selectedRunId: null, selectedInvocationId: null, selectedModelCallId: null, selectedRunDetail: false, selectedFocus: null, returnFocus: null, search: "", filter:"all", loading: false, sessionLoadVersion: 0, traceLoadVersion: 0 };
 const TRACE_EVENT_PAGE_SIZE = 256;
 const timelineState = { mode: "readable", runId: null, renderKey: null, expanded: new Set(), rawOpen: new Set(), pageAfter: 0, previousPages: [], pending: null };
 
-async function api(path) {
-  const response = await fetch(path, { headers: { accept: "application/json" } });
+async function api(path, signal) {
+  const response = await fetch(path, { signal, headers: { accept: "application/json" } });
   if (response.status === 401 || response.status === 403) {
     location.assign(`/login?next=${encodeURIComponent(location.pathname)}`);
     throw new Error("需要管理员登录");
@@ -38,9 +38,10 @@ function formatTime(value, compact = false) {
 
 function duration(run) {
   const start = run.started_at || run.created_at;
-  const end = run.finished_at || Date.now();
-  if (!start) return "—";
-  const milliseconds = Math.max(0, end - start);
+  const end = run.finished_at || run.completed_at || (activeStatus(run.status) ? Date.now() : null);
+  const elapsed = run.duration_ms ?? (end && start ? end - start : null);
+  if (!Number.isFinite(elapsed)) return "—";
+  const milliseconds = Math.max(0, elapsed);
   if (milliseconds < 1000) return `${milliseconds} ms`;
   const seconds = Math.round(milliseconds / 1000);
   if (seconds < 60) return `${seconds} 秒`;
@@ -48,7 +49,7 @@ function duration(run) {
 }
 
 function statusLabel(status) {
-  return ({ pending: "等待", queued: "排队中", running: "运行中", succeeded: "成功", failed: "失败", cancelled: "已取消", recoverable: "可恢复", waiting_authorization: "等待授权", submitted: "已提交" })[status] || status || "未知";
+  return ({ pending: "等待", queued: "排队中", running: "运行中", succeeded: "成功", failed: "失败", cancelled: "已取消", recoverable: "可恢复", waiting_authorization: "等待授权", prepared:"准备中",completed:"已完成",submitted: "已提交" })[status] || status || "未知";
 }
 
 function formatTokens(value) {
@@ -73,9 +74,269 @@ function revealMobileDetail(selector) {
   }
 }
 
+// Diagnostic labels depend on persisted states, never on matching prose or tool names.
+function invocationIssue(item) {
+  const result = item.result || {};
+  const outcome = item.journal_outcome_status || item.outcome_status;
+  if (outcome === "unknown") return "结果待核对";
+  if (outcome === "failed_after_execution") return result._host_sandbox_failure === 1 ? "沙盒执行失败" : "执行后失败";
+  if (!["failed", "rejected_before_execution"].includes(outcome)) return "";
+  if (result._host_authorization_denied === 1) return "授权不足 · 未执行";
+  if (result._host_service_unavailable === 1) return "服务不可用 · 未执行";
+  const meta = result.details?._meta?.exoharness?.execution_error;
+  if (result._host_input_rejection === 1 || (meta?.submitted === false && meta.phase === "input_validation")) return "参数校验失败 · 未执行";
+  return outcome === "rejected_before_execution" ? "提交前拒绝" : "调用失败";
+}
+
+function shortDiagnostic(value) {
+  if (typeof value !== "string") return "";
+  return value.slice(0, 1200)
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, "$1 [REDACTED]")
+    .replace(/((?:password|api[_-]?key|authorization|secret|token|signature)["']?\s*[:=]\s*["']?)[^"'\s&,;]+/gi, "$1[REDACTED]")
+    .replace(/https?:\/\/[^\s?]+\?[^\s]+/gi, url => url.split("?")[0] + "?…")
+    .replace(/\s+/g, " ").trim().slice(0, 320);
+}
+
+function issueDetail(result) {
+  const diagnostics = result?.diagnostics;
+  const field = diagnostics?.errors?.[0];
+  if (field) {
+    const path = field.instance_path || "/";
+    const constraint = field.missing_field || (Array.isArray(field.unexpected_fields) && field.unexpected_fields.join(", ")) || JSON.stringify(field.expected);
+    return shortDiagnostic([path, field.keyword, constraint].filter(Boolean).join(" · "));
+  }
+  const execution = result?.execution;
+  const stderr = typeof execution?.stderr === "string" ? execution.stderr.trim().split("\n").at(-1) : "";
+  const message = [diagnostics?.message,diagnostics?.missing_output,stderr,result?.error?.message,
+    result?.error,result?.message,Array.isArray(result?.content) && result.content.find(part => part?.type === "text")?.text]
+    .find(value => typeof value === "string" && value.trim());
+  return [execution?.exit_code != null ? "Exit " + execution.exit_code : "", shortDiagnostic(message)].filter(Boolean).join(" · ");
+}
+
+const reasonLabels = {
+  TokenBudget:"Token 预算耗尽", RecoveryTokenBudget:"纠错 Token 预算耗尽", ContextBudget:"上下文超出限制",
+  ModelBudget:"模型请求次数达到上限", ToolBudget:"工具调用次数达到上限", RepeatedCall:"重复调用达到上限",
+  InputRejected:"输入校验未通过", ToolFailed:"工具执行失败", OutcomeUnknown:"结果待核对",
+  PersistenceFailed:"执行记录保存失败", ModelIncomplete:"模型响应不完整", MissingExecution:"缺少执行结果",
+  InvalidProposal:"模型返回的调用格式无效", UnchangedCorrection:"修正后参数未变化"
+};
+
+function diagnosticEvents(trace) {
+  const bySequence = new Map();
+  for (const event of [...(trace.diagnostic_events || []), ...(trace.events || [])]) {
+    if (["execution_exception", "input_rejected", "error"].includes(timelineType(event))) bySequence.set(event.sequence, event);
+  }
+  return [...bySequence.values()].sort((a,b) => b.sequence - a.sequence);
+}
+
+function traceText(tag, text, raw = false) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (raw) el.dataset.i18n = "off";
+  return el;
+}
+
+async function revealEvent(sequence) {
+  const run = state.selectedRunId;
+  if (!state.trace?.events.some(e => e.sequence === sequence)) await loadTimelinePage("jump", sequence);
+  if (run !== state.selectedRunId) return;
+  const event = document.querySelector(`#trace-timeline [data-event-sequence="${sequence}"]`);
+  if (!event) return;
+  event.querySelector("details").open = true;
+  event.tabIndex = -1;
+  event.focus({preventScroll:true});
+  event.scrollIntoView({block:"center"});
+}
+
+// Do not guess the user's intended capability from keywords. Compare the
+// terminal condition, frozen grant set and receipts from this Run only.
+function executionDiagnosis(trace, events = diagnosticEvents(trace)) {
+  if (!["failed","recoverable"].includes(trace.run.status)) return null;
+  const terminal = events.find(e => timelineType(e)==="execution_exception" && timelinePayload(e).source==="engine");
+  const reason = terminal && timelinePayload(terminal);
+  if (reason?.model_error?.kind === "OutputLimit") {
+    return {
+      title: "模型单次输出达到上限",
+      next: "请核对模型的最大输出和上下文剩余空间。可提高输出上限，或将长内容分批生成。",
+      terminal, facts: {}, outputLimit: true,
+    };
+  }
+  if (reason?.reason !== "MissingExecution") return null;
+  const facts = trace.run.execution_evidence || {};
+  const calls = trace.invocations || [];
+  const lastIssue = [...calls].reverse().find(invocationIssue);
+  const preparation = calls.length > 0 && calls.every(i=>(i.journal_outcome_status || i.outcome_status)==="success")
+    && facts.unknown_receipts === 0 && facts.successful_executions===0;
+  const empty = facts.searches > 0 && facts.empty_searches === facts.searches;
+  let title = "模型结束回复时，仍未满足执行要求";
+  let next = "对照最后一次模型回复和工具回执，确认哪一步没有完成。";
+  if (reason.missing_step === "workflow" || facts.successful_executions > 0) {
+    title = "工作流仍有必需步骤未完成";
+    next = "核对最后一次执行回执中的后续步骤和交付要求。";
+  } else if (lastIssue) {
+    title = invocationIssue(lastIssue) || "未完成执行，过程中有异常调用";
+    next = "先检查异常调用的回执，确认该步骤是否已恢复。";
+  } else if (empty) {
+    title = "本轮能力检索均未命中，未取得执行结果";
+    next = "检查检索条件、助理授权和服务就绪状态。检索为空不能单独证明缺少权限。";
+  } else if (preparation) {
+    title = "只完成了准备操作，未执行实际任务";
+    next = "请核对助理和任务是否匹配。所需能力未列出时，检查助理授权和服务就绪状态。";
+  } else if (reason.missing_step === "execution") {
+    title = "模型结束回复前，没有成功执行任务";
+  }
+  return {title, next, facts, lastIssue, preparation, terminal, empty};
+}
+
+function renderExecutionDiagnosis(panel, trace, diagnosis) {
+  const {title, next, facts, lastIssue, preparation, empty} = diagnosis;
+  const box = document.createElement("section");
+  box.className = "trace-explanation";
+  box.append(traceText("strong", title));
+  const rows = document.createElement("dl");
+  const row = (name, value, raw = true) => {
+    if (value) rows.append(traceText("dt",name),traceText("dd",value,raw));
+  };
+  if (diagnosis.outputLimit) {
+    const call = trace.model_calls?.at(-1);
+    if (call?.status === "failed") {
+      row("模型", call.model);
+      const input = call.usage?.input_tokens ?? call.usage?.input;
+      const output = call.usage?.output_tokens ?? call.usage?.output;
+      if (Number.isFinite(input)) row("本次输入 Token", formatTokens(input));
+      if (Number.isFinite(output)) row("本次输出 Token", formatTokens(output));
+    }
+  }
+  const label = facts.assistant_name || facts.assistant_id;
+  if (label) row("执行助理", label + (facts.revision ? " · v" + facts.revision : ""));
+  const ids = values => values.map(id=>id.split(":").at(-1)).join("、");
+  if (facts.skills_read?.length) row("已读取技能",ids(facts.skills_read));
+  if (Array.isArray(facts.capabilities)) {
+    const extensions = facts.capabilities.filter(id=>!id.startsWith("tool:native:"));
+    row("本轮可用技能",ids(extensions.filter(id=>id.startsWith("skill:"))));
+    row("本轮 MCP 服务",ids(extensions.filter(id=>id.startsWith("mcp_server:"))));
+    row("其他扩展",ids(extensions.filter(id=>!id.startsWith("skill:") && !id.startsWith("mcp_server:"))));
+    if (facts.truncated) row("显示范围","仅列出前 64 项能力",false);
+    else if (!extensions.length) row("本轮可用的扩展能力","本轮快照中没有扩展能力",false);
+  }
+  if (lastIssue) {
+    row("最近异常调用",lastIssue.tool_name);
+    row("调用状态",invocationIssue(lastIssue),false);
+  } else if (preparation || empty) {
+    const tools = new Map();
+    for (const {tool_name} of trace.invocations) tools.set(tool_name, (tools.get(tool_name)||0)+1);
+    row("实际调用",[...tools].slice(0,6).map(([name,n])=>n>1 ? name+" × "+n : name).join("、") + (tools.size>6 ? " …" : ""));
+  }
+  if (preparation && !lastIssue) row("执行判定","所有调用都成功返回，但均未计为任务执行。",false);
+  const last = trace.model_calls?.at(-1);
+  const answer = shortDiagnostic(last?.output?.answer);
+  if (answer) row("模型最后回复（节选）",answer.slice(0,140)+(answer.length>140?"…":""));
+  box.append(rows,traceText("p",next));
+  if (last && answer) {
+    const more = traceText("button","查看模型完整回复 →");
+    more.type = "button";
+    more.onclick = () => showModelCall(last,more,"result");
+    box.append(more);
+  }
+  panel.append(box);
+}
+
+function renderDiagnostics(trace) {
+  const panel = $("#trace-diagnostics");
+  panel.replaceChildren();
+  const attention = ["failed","recoverable"].includes(trace.run.status);
+  const events = diagnosticEvents(trace);
+  const diagnosis = executionDiagnosis(trace,events);
+  const engine = events.find(event => timelineType(event) === "execution_exception" && timelinePayload(event).source === "engine");
+  const evidence = engine ? timelinePayload(engine) : {};
+  const reasons = [trace.run.budget?.stop_reason, evidence.reason].filter(v => typeof v === "string" && v);
+  const issues = [];
+  for (const item of trace.invocations) {
+    const label = invocationIssue(item);
+    if (label) issues.push({label, name:item.tool_name, detail:issueDetail(item.result), time:item.created_at,
+      open:button => showInvocation(item, button, "result")});
+  }
+  for (const call of trace.model_calls || []) {
+    if (call.status === "failed") issues.push({label:"模型请求失败",name:call.model,detail:shortDiagnostic(call.error || call.stop_reason),
+      time:call.started_at,open:button => showModelCall(call,button,"result")});
+  }
+  const invocations = new Set(trace.invocations.filter(invocationIssue).map(v=>v.id));
+  for (const event of events) {
+    const payload = timelinePayload(event);
+    if (diagnosis && event === diagnosis.terminal) {
+      issues.push({label:"执行结束依据",name:"#"+event.sequence,detail:"",time:event.created_at,
+        open:()=>revealEvent(event.sequence),event:true});
+      continue;
+    }
+    if (payload.tool_call_id && invocations.has(payload.tool_call_id)) continue;
+    const rejected = timelineType(event) === "input_rejected";
+    issues.push({label:rejected ? "参数校验失败 · 未执行" : reasonLabels[payload.reason] || "异常事件",
+      name:[`#${event.sequence}`, payload.tool || payload.source].filter(Boolean).join(" · "),
+      detail:rejected ? issueDetail(payload.result) : shortDiagnostic(payload.model_error || payload.diagnostic || payload.message || payload.reason || payload.receipt_state),
+      time:event.created_at,open:() => revealEvent(event.sequence),event:true});
+  }
+  issues.sort((a,b)=>b.time-a.time);
+  const filter = $("#trace-only-issues");
+  filter.hidden = !trace.invocations.some(invocationIssue) && !trace.model_calls?.some(c=>c.status==="failed");
+  if (filter.hidden) filter.setAttribute("aria-pressed","false");
+  panel.hidden = !attention && !issues.length;
+  if (panel.hidden) return;
+  panel.dataset.severity = attention ? "error" : "notice";
+  const head = document.createElement("div");
+  head.className = "diagnostic-heading";
+  const title = attention ? (trace.run.status === "recoverable" ? "执行暂停" : "执行失败")
+    : trace.run.status === "succeeded" ? "已完成，过程中出现异常" : "执行中出现过异常";
+  head.append(traceText("strong",title));
+  const outcome = traceText("button","查看运行详情");
+  outcome.type = "button";
+  outcome.onclick = () => showRunOutcome(trace,outcome);
+  head.append(outcome);
+  panel.append(head);
+  if (diagnosis) renderExecutionDiagnosis(panel,trace,diagnosis);
+  else if (attention) {
+    for (const reason of new Set(reasons)) panel.append(traceText("b",reasonLabels[reason] || shortDiagnostic(reason)));
+    const error = shortDiagnostic(trace.run.error);
+    if (error) panel.append(traceText("p",error,true));
+    if (!reasons.length && !error) panel.append(traceText("p","未记录明确的结束原因，请核对执行事件。"));
+  }
+  if (issues.length) {
+    const list = document.createElement("div");
+    list.className = "diagnostic-list";
+    panel.append(traceText("small","相关记录 · 最近优先"),list);
+    for (const issue of issues) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "diagnostic-row";
+      const body = document.createElement("span");
+      body.append(traceText("strong",issue.label),traceText("code",issue.name));
+      if (issue.detail) body.append(traceText("span",issue.detail,true));
+      row.append(body,traceText("span",issue.event ? "定位事件 →" : "查看回执 →"));
+      row.onclick = () => issue.open(row);
+      list.append(row);
+    }
+  }
+  if (trace.diagnostics_truncated) panel.append(traceText("small","跨页仅列出最近 12 条异常事件，可翻页查看更早记录。"));
+}
+
+function drawerDiagnostic(label, detail) {
+  const box = $("#trace-drawer-diagnostic");
+  box.hidden = !label;
+  box.replaceChildren();
+  if (label) box.append(traceText("strong",label), traceText("p",detail,true));
+}
+
+const activeStatus = status => ["pending","queued","running","waiting_authorization"].includes(status);
+const needsAttention = session => session.attention_count > 0 || ["failed","recoverable"].includes(session.status);
 function renderRuns() {
   const needle = state.search.trim().toLowerCase();
-  const sessions = state.sessions.filter((session) => !needle || [session.id, session.title, session.status, session.latest_prompt].join(" ").toLowerCase().includes(needle));
+  const matching = state.sessions.filter(session => !needle || [session.id,session.title,session.status,statusLabel(session.status),
+    session.owner_label,session.owner_user_id,session.latest_prompt,session.latest_run_id].join(" ").toLowerCase().includes(needle));
+  const groups = {all:matching,attention:matching.filter(needsAttention),active:matching.filter(v=>activeStatus(v.status))};
+  for (const button of document.querySelectorAll("[data-filter]")) {
+    button.setAttribute("aria-pressed",String(button.dataset.filter===state.filter));
+    button.querySelector("b").textContent=groups[button.dataset.filter].length;
+  }
+  const sessions = groups[state.filter];
   $("#trace-run-count").textContent = sessions.length;
   const list = $("#trace-run-list");
   list.replaceChildren();
@@ -101,10 +362,18 @@ function renderRuns() {
     button.querySelector("strong").textContent = session.title || "未命名会话";
     button.querySelector("i").textContent = statusLabel(session.status);
     button.querySelector("i").dataset.status = session.status;
-    button.querySelector(".trace-run-prompt").textContent = session.latest_prompt || "无输入文本";
+    const prompt = button.querySelector(".trace-run-prompt");
+    prompt.textContent = session.latest_prompt || "无输入文本";
+    prompt.hidden = session.latest_prompt === session.title;
+    const owner = session.owner_label || session.owner_user_id;
+    const identity = document.createElement("span");
+    identity.className="trace-identity";
+    if (owner) identity.append(traceText("span",owner,true));
+    if (session.attention_count) identity.append(traceText("small",`${session.attention_count} 次异常`));
+    if (identity.childElementCount) prompt.after(identity);
     button.querySelector(".trace-run-item-meta span").textContent = `${session.turn_count} 轮消息 · ${formatTokens(session.total_tokens)} Token`;
     button.querySelector("time").textContent = formatTime(session.updated_at, true);
-    button.addEventListener("click", () => selectSession(session.id, false, null, true));
+    button.addEventListener("click", () => selectSession(session.id, false, state.filter==="attention" ? session.latest_attention_run_id : null, true));
     list.append(button);
   });
 }
@@ -112,6 +381,11 @@ function renderRuns() {
 function renderConversation(revealSelected = false) {
   const session = state.sessions.find((item) => item.id === state.selectedSessionId);
   if (!session) return;
+  $("#trace-owner").textContent = session.owner_label || session.owner_user_id || "";
+  const lastIssue=session.latest_attention_run_id || state.runs.find(needsAttention)?.id;
+  const historyButton=$("#trace-attention-run");
+  historyButton.hidden=!lastIssue || lastIssue===state.selectedRunId;
+  historyButton.onclick=()=>selectRun(lastIssue,false,true);
   $("#trace-conversation-title").textContent = session.title || "未命名会话";
   $("#trace-conversation-id").textContent = session.id;
   $("#trace-conversation-turns").textContent = `${session.turn_count} 轮消息 · ${session.run_count} 次执行`;
@@ -149,8 +423,31 @@ function renderConversation(revealSelected = false) {
   $("#trace-load-older").hidden = state.runPageOffset >= session.run_count;
 }
 
+let sessionRequest, runRequest;
+function traceLoading(label) {
+  const indicator = $("#trace-loading");
+  indicator.hidden = !label;
+  if (label) {
+    indicator.querySelector("span").textContent = label;
+    $("#trace-content").hidden = false;
+    $("#trace-empty").hidden = true;
+    $("#trace-load-error").hidden = true;
+  }
+}
+
+function traceLoadError(error) {
+  traceLoading(null);
+  $("#trace-empty").hidden = true;
+  $("#trace-content").hidden = false;
+  $("#trace-load-error").hidden = false;
+  $("#trace-load-error").textContent = "读取轨迹失败，请刷新重试";
+  setService(false, shortDiagnostic(error.message));
+}
+
 async function selectSession(id, keepRun = false, requestedRun = null, revealOnMobile = false) {
   const version = ++state.sessionLoadVersion;
+  sessionRequest?.abort();
+  sessionRequest = new AbortController();
   const sameSession = state.selectedSessionId === id;
   state.selectedSessionId = id;
   if (!sameSession) {
@@ -159,31 +456,46 @@ async function selectSession(id, keepRun = false, requestedRun = null, revealOnM
     state.runPageOffset = 0;
     state.selectedRunId = null;
     state.trace = null;
-    $("#trace-content").hidden = true;
-    $("#trace-empty").hidden = false;
+    runRequest?.abort();
+    $("#trace-content").dataset.unavailable = "";
+    renderConversation();
+    $("#trace-load-older").hidden = true;
+    traceLoading("正在加载会话…");
+    setService(true, "正在读取运行轨迹");
+    if (revealOnMobile) revealMobileDetail(".trace-conversation-panel");
+    for (const button of document.querySelectorAll(".trace-run-item")) {
+      const active = button.dataset.sessionId === id;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-current", String(active));
+    }
   }
-  renderRuns();
+  const beforeLoad = state.traceLoadVersion;
   try {
-    const runs = await api(`/v1/trace/runs?session_id=${encodeURIComponent(id)}&limit=100`);
+    const runs = await api(`/v1/trace/runs?session_id=${encodeURIComponent(id)}&limit=100`,sessionRequest.signal);
     if (version !== state.sessionLoadVersion) return;
     // Keep older pages already loaded for this session, without duplication.
-    const older = sameSession ? state.runs.filter((run) => !runs.some((item) => item.id === run.id)) : [];
+    const fresh = new Set(runs.map(run => run.id));
+    const older = sameSession ? state.runs.filter((run) => !fresh.has(run.id)) : [];
     state.runs = [...runs, ...older];
     state.runPageOffset = Math.max(state.runPageOffset, runs.length);
     const selected = requestedRun || (keepRun && state.selectedRunId
       ? state.selectedRunId : state.runs[0]?.id);
     renderConversation();
+    if (beforeLoad !== state.traceLoadVersion) return;
     if (selected) {
       await selectRun(selected, keepRun);
-      if (revealOnMobile && state.selectedSessionId === id && state.trace?.run.id === selected) {
+      if (revealOnMobile && state.selectedSessionId === id && state.selectedRunId === selected) {
         revealMobileDetail(".trace-conversation-panel");
       }
     }
     else {
+      traceLoading(null);
       $("#trace-content").hidden = true;
       $("#trace-empty").hidden = false;
     }
-  } catch (error) { setService(false, error.message); }
+  } catch (error) {
+    if (version === state.sessionLoadVersion && beforeLoad === state.traceLoadVersion) traceLoadError(error);
+  }
 }
 
 async function loadOlderRuns() {
@@ -278,7 +590,9 @@ function renderFlow(trace) {
     ...trace.invocations.map((invocation) => ({ type: "invocation", time: invocation.created_at, item: invocation })),
   ].sort((left, right) => left.time - right.time || left.type.localeCompare(right.type));
 
+  const onlyIssues = $("#trace-only-issues").getAttribute("aria-pressed")==="true";
   steps.forEach((step, index) => {
+    if (onlyIssues && (step.type==="model" ? step.item.status!=="failed" : !invocationIssue(step.item))) return;
     if (step.type === "model") {
       const call = step.item;
       const resultKind = call.status === "failed" || call.status === "cancelled" ? "error" : "result";
@@ -294,7 +608,7 @@ function renderFlow(trace) {
         resultKind,
         "RESPONSE",
         call.status === "succeeded" ? call.stop_reason : statusLabel(call.status),
-        call.usage_reported ? `${formatTokens(call.usage.total_tokens)} Token · ${duration({ created_at: call.started_at, started_at: call.started_at, finished_at: call.completed_at })}` : duration({ created_at: call.started_at, started_at: call.started_at, finished_at: call.completed_at }),
+        call.usage_reported ? `${formatTokens(call.usage.total_tokens)} Token · ${duration(call)}` : duration(call),
         call,
         "result",
       );
@@ -313,10 +627,10 @@ function renderFlow(trace) {
 
     const invocation = step.item;
     const kind = invocationKind(invocation);
-    const rejectedBeforeExecution = invocation.result?.details?._meta?.exoharness?.execution_error?.submitted === false;
-    const outcomeKind = invocation.outcome_status === "failed" ? "error" : "result";
-    const outcomeTitle = rejectedBeforeExecution ? "参数校验失败 · 未执行" : invocation.outcome_status === "failed" ? "调用失败" : invocation.completed_at ? "已返回" : "等待返回";
-    const callNode = flowNode(kind, kind.toUpperCase(), invocation.tool_name, rejectedBeforeExecution ? "调用前校验" : statusLabel(invocation.status), invocation, "call");
+    const issue = invocationIssue(invocation);
+    const outcomeKind = issue ? "error" : invocation.completed_at ? "result" : "agent";
+    const outcomeTitle = issue || (invocation.completed_at ? "已返回" : "等待返回");
+    const callNode = flowNode(kind,kind.toUpperCase(),invocation.tool_name,invocation.capability_id,invocation,"call");
     const resultNode = flowNode(outcomeKind, "RESULT", outcomeTitle, invocation.completed_at ? duration({ created_at: invocation.created_at, started_at: invocation.submitted_at, finished_at: invocation.completed_at }) : statusLabel(invocation.status), invocation, "result");
     if (state.selectedInvocationId === invocation.id) {
       selectedNode = state.selectedFocus === "result" ? resultNode : callNode;
@@ -330,8 +644,8 @@ function renderFlow(trace) {
     ], ["调用", "返回"]));
   });
 
-  const finalKind = trace.run.status === "succeeded" ? "result" : trace.run.status === "running" ? "agent" : "error";
-  const finalNode = flowNode(finalKind, "RUN", statusLabel(trace.run.status), trace.run.error || duration(trace.run));
+  const finalKind = trace.run.status === "succeeded" ? "result" : ["failed","recoverable"].includes(trace.run.status) ? "error" : "agent";
+  const finalNode = flowNode(finalKind, "RUN", statusLabel(trace.run.status), executionDiagnosis(trace)?.title || shortDiagnostic(trace.run.error) || duration(trace.run));
   finalNode.disabled = false;
   finalNode.dataset.runOutcome = trace.run.id;
   finalNode.setAttribute("aria-haspopup", "dialog");
@@ -340,7 +654,7 @@ function renderFlow(trace) {
   flow.append(flowRow("END", [
     flowNode("agent", "Agent", "处理调用结果", trace.invocations.length ? "生成最终响应" : "直接响应"),
     finalNode,
-  ], ["完成"]));
+  ], [activeStatus(trace.run.status) ? "当前" : "结束"]));
   if (state.selectedRunDetail) showRunOutcome(trace, finalNode, state.selectedFocus);
   else if (selectedNode && selectedType === "model") showModelCall(selectedItem, selectedNode, state.selectedFocus);
   else if (selectedNode && selectedType === "invocation") showInvocation(selectedItem, selectedNode, state.selectedFocus);
@@ -373,7 +687,7 @@ function renderModelUsage(trace) {
       <span class="trace-usage-bar"><i></i></span>
       <span class="trace-usage-value"><span>实际 Token</span><strong>${call.usage_reported ? formatTokens(tokens) : "未提供"}</strong></span>
       <span class="trace-usage-value"><span>上下文估算</span><strong>${formatTokens(contextEstimate)}</strong></span>
-      <span class="trace-usage-value"><span>耗时</span><strong>${duration({ created_at: call.started_at, started_at: call.started_at, finished_at: call.completed_at })}</strong></span>`;
+      <span class="trace-usage-value"><span>耗时</span><strong>${duration(call)}</strong></span>`;
     button.querySelector(".trace-usage-copy strong").textContent = `${modelKindLabel(call.call_kind)} · #${call.sequence}`;
     button.querySelector(".trace-usage-copy small").textContent = `${call.model} · Attempt ${Number(call.attempt || 0) + 1}`;
     button.querySelector(".trace-usage-bar i").style.setProperty("--usage-width", `${Math.max(tokens > 0 ? 3 : 0, Math.round(tokens / largest * 100))}%`);
@@ -413,6 +727,7 @@ function eventSummary(event, invocations = []) {
     const phase = ({ invocation_prepared: "准备调用（尚未提交）", invocation_submitted: "已提交调用", invocation_resolved: "调用已结算", tool_call: "调用能力", tool_result: payload.is_error ? "能力返回错误" : "能力返回" })[type];
     return `${phase} · ${tool || payload.invocation_id || payload.tool_call_id || "未知能力"}`;
   }
+  if (type === "input_rejected") return ["参数校验失败 · 未执行", tool, issueDetail(payload.result)].filter(Boolean).join(" · ");
   if (type === "execution_recovery_budget") return `恢复消耗 ${payload.charged_tokens ?? 0} / ${payload.token_limit ?? 0} Token`;
   if (type === "execution_exception") return `${payload.recoverable ? "可纠正异常" : "异常需处理"} · ${payload.source || "execution"} · ${payload.reason || payload.receipt_state || payload.diagnostic_reference || "详情已保存"}`;
   if (type === "run_transition") return `${statusLabel(payload.from)} → ${statusLabel(payload.to)}`;
@@ -462,12 +777,13 @@ function renderTimelinePaging(trace) {
   }
 }
 
-async function loadTimelinePage(direction) {
+async function loadTimelinePage(direction, target) {
   const trace = state.trace;
   if (!trace || trace.run.id !== state.selectedRunId || timelineState.pending) return;
   const previousAfter = timelineState.pageAfter;
   const previousPages = [...timelineState.previousPages];
-  const after = direction === "prev" ? timelineState.previousPages.pop()
+  const after = direction === "jump" ? Math.max(0,target - TRACE_EVENT_PAGE_SIZE)
+    : direction === "prev" ? timelineState.previousPages.pop()
     : direction === "latest" ? Math.max(0, Number(trace.run.last_sequence || 0) - TRACE_EVENT_PAGE_SIZE)
     : trace.events.at(-1)?.sequence;
   if (after === undefined || after === previousAfter) return;
@@ -516,14 +832,14 @@ function renderTimeline(trace) {
     timeline.innerHTML = '<p class="list-message">该 Run 没有持久化事件</p>';
     return;
   }
-  const labels = { text_delta: "助手输出", assistant_start: "助手开始响应", turn_end: "本轮响应结束", tool_call: "调用能力", tool_result: "能力返回", tool_progress: "执行进度", turn_created: "接收请求", run_created: "创建运行", run_transition: "运行状态", invocation_prepared: "准备调用", invocation_submitted: "提交调用", invocation_resolved: "调用结算", recovery_updated: "恢复状态", run_status: "运行状态", status: "状态更新", phase: "执行阶段", resource_queue: "执行资源", capability_routing: "能力选择", execution_exception: "异常 · 诊断已保留", execution_recovery_budget: "恢复Token预算", error: "执行错误", connection_resolution: "依赖连接" };
+  const labels = { input_rejected:"提交前拒绝", text_delta: "助手输出", assistant_start: "助手开始响应", turn_end: "本轮响应结束", tool_call: "调用能力", tool_result: "能力返回", tool_progress: "执行进度", turn_created: "接收请求", run_created: "创建运行", run_transition: "运行状态", invocation_prepared: "准备调用", invocation_submitted: "提交调用", invocation_resolved: "调用结算", recovery_updated: "恢复状态", run_status: "运行状态", status: "状态更新", phase: "执行阶段", resource_queue: "执行资源", capability_routing: "能力选择", execution_exception: "异常 · 诊断已保留", execution_recovery_budget: "恢复Token预算", error: "执行错误", connection_resolution: "依赖连接" };
   const fragment = document.createDocumentFragment();
   entries.forEach((entry) => {
     const event = entry.first;
     const key = `${timelineState.mode}:${event.sequence}`;
     const item = document.createElement("article");
     item.className = "trace-step";
-    item.classList.toggle("trace-step-error", /error|fail/.test(event.event_type) || ["error", "warning"].includes(event.payload?.severity) || event.payload?.status === "failed" || event.payload?.is_error === true);
+    item.classList.toggle("trace-step-error", ["input_rejected","execution_exception"].includes(timelineType(event)) || /error|fail/.test(event.event_type) || ["error", "warning"].includes(event.payload?.severity) || event.payload?.status === "failed" || event.payload?.is_error === true);
     item.dataset.eventSequence = event.sequence;
     item.innerHTML = `<span class="trace-step-marker"></span><div class="trace-step-copy"><span class="trace-step-heading"><strong></strong><code></code></span><div class="trace-step-meta"><time></time><small></small></div><p class="trace-step-text"></p></div>`;
     const copy = item.querySelector(".trace-step-copy");
@@ -625,6 +941,8 @@ function setDetailTab(focus) {
   });
   $("#trace-arguments-panel").hidden = selected !== "arguments";
   $("#trace-result-panel").hidden = selected !== "result";
+  if (state.selectedInvocationId) loadInvocationPart(selected);
+  else clearInvocationPart();
 }
 
 function openDetailDrawer(trigger) {
@@ -640,6 +958,11 @@ function openDetailDrawer(trigger) {
 }
 
 function closeDetailDrawer(restoreFocus = true) {
+  if (openInvocation) {
+    $("#trace-arguments").textContent = "";
+    $("#trace-result").textContent = "";
+  }
+  clearInvocationPart();
   const drawer = $("#trace-detail-drawer");
   if (!drawer.classList.contains("open")) return;
   drawer.classList.remove("open");
@@ -659,7 +982,51 @@ function closeDetailDrawer(restoreFocus = true) {
   state.returnFocus = null;
 }
 
+// Keep at most the open drawer's two fields. Never attach large values
+// to the Run object, which is also used by the timeline and diagnostics.
+let openInvocation = null;
+function clearInvocationPart() {
+  openInvocation?.request?.abort();
+  openInvocation = null;
+  for (const button of document.querySelectorAll("[data-copy-target]")) button.disabled = false;
+}
+
+async function loadInvocationPart(part) {
+  const selection = openInvocation;
+  if (!selection) return;
+  const { invocation, run, fields } = selection;
+  const pre = $("#trace-" + part);
+  const copy = document.querySelector(`[data-copy-target="trace-${part}"]`);
+  selection.request?.abort();
+  const request = selection.request = new AbortController();
+  const current = () => openInvocation === selection && !request.signal.aborted;
+  copy.disabled = true;
+  if (!Object.hasOwn(fields, part)) {
+    pre.textContent = part === "arguments" ? "正在加载调用参数…" : "正在加载返回结果…";
+    try {
+      const query = new URLSearchParams({ invocation_id:invocation.id, part });
+      const response = await api(`/v1/trace/runs/${encodeURIComponent(run)}/invocation?${query}`, request.signal);
+      if (!current()) return;
+      if (response.id !== invocation.id || response.part !== part || !Object.hasOwn(response,"value")) throw new Error();
+      fields[part] = response.value;
+      if (part === "result") {
+        drawerDiagnostic(invocationIssue({...invocation,result:response.value}), issueDetail(response.value));
+      }
+    } catch {
+      if (!current()) return;
+      const retry = traceText("button", "读取失败，点击重试");
+      retry.type = "button";
+      retry.onclick = () => loadInvocationPart(part);
+      pre.replaceChildren(retry);
+      return;
+    }
+  }
+  pre.textContent = fields[part] == null ? "尚未返回" : JSON.stringify(fields[part],null,2);
+  copy.disabled = false;
+}
+
 function showInvocation(invocation, node, focus) {
+  drawerDiagnostic(invocationIssue(invocation), issueDetail(invocation.result));
   $("#trace-request-evidence").hidden = true;
   state.selectedRunDetail = false;
   state.selectedInvocationId = invocation.id;
@@ -682,18 +1049,23 @@ function showInvocation(invocation, node, focus) {
   $("#trace-facts").innerHTML = `
     <div><dt>类型</dt><dd>${kind}</dd></div>
     <div><dt>能力</dt><dd></dd></div>
-    <div><dt>Revision</dt><dd>${invocation.capability_revision}</dd></div>
+    <div><dt>Revision</dt><dd></dd></div>
     <div><dt>Invocation ID</dt><dd></dd></div>
-    <div><dt>状态</dt><dd>${statusLabel(invocation.status)}</dd></div>
+    <div><dt>状态</dt><dd></dd></div>
     <div><dt>参数摘要</dt><dd></dd></div>`;
   const values = $("#trace-facts").querySelectorAll("dd");
   values[1].textContent = invocation.capability_id;
+  values[2].textContent = invocation.capability_revision;
   values[3].textContent = invocation.id;
+  values[4].textContent = invocationIssue(invocation) || statusLabel(invocation.status);
   values[5].textContent = invocation.arguments_digest;
-  $("#trace-arguments").textContent = JSON.stringify(invocation.arguments, null, 2);
-  $("#trace-result").textContent = invocation.result == null ? "尚未返回" : JSON.stringify(invocation.result, null, 2);
-  const index = state.trace?.invocations.findIndex((item) => item.id === invocation.id) ?? -1;
-  const total = state.trace?.invocations.length || 0;
+  clearInvocationPart();
+  openInvocation = { invocation, run:state.selectedRunId, fields:{...invocation} };
+  $("#trace-arguments").textContent = Object.hasOwn(invocation,"arguments") ? JSON.stringify(invocation.arguments,null,2) : "";
+  $("#trace-result").textContent = "";
+  const list = detailItems("invocations");
+  const index = list.findIndex((item) => item.id === invocation.id);
+  const total = list.length;
   $("#trace-detail-position").textContent = index >= 0 ? `调用 ${index + 1} / ${total}` : "调用详情";
   $("#trace-detail-prev").disabled = index <= 0;
   $("#trace-detail-next").disabled = index < 0 || index >= total - 1;
@@ -788,6 +1160,7 @@ async function loadRequestEvidence(call) {
 }
 
 function showModelCall(call, node, focus) {
+  drawerDiagnostic(call.status==="failed" ? "模型请求失败" : "",shortDiagnostic(call.error));
   state.selectedRunDetail = false;
   state.selectedModelCallId = call.id;
   state.selectedInvocationId = null;
@@ -868,7 +1241,7 @@ function showModelCall(call, node, focus) {
     error: call.error,
     output: call.output,
   }, null, 2);
-  const calls = state.trace?.model_calls || [];
+  const calls = detailItems("model_calls");
   const index = calls.findIndex((item) => item.id === call.id);
   $("#trace-detail-position").textContent = index >= 0 ? `模型请求 ${index + 1} / ${calls.length}` : "模型调用详情";
   $("#trace-detail-prev").disabled = index <= 0;
@@ -878,6 +1251,11 @@ function showModelCall(call, node, focus) {
 }
 
 function showRunOutcome(trace, node, focus = "result") {
+  const diagnosis = executionDiagnosis(trace);
+  if (diagnosis) {
+    drawerDiagnostic(diagnosis.title, "");
+    $("#trace-drawer-diagnostic p").replaceWith(traceText("p",diagnosis.next));
+  } else drawerDiagnostic(["failed","recoverable"].includes(trace.run.status) ? statusLabel(trace.run.status) : "",shortDiagnostic(trace.run.error || trace.run.budget?.stop_reason));
   $("#trace-request-evidence").hidden = true;
   state.selectedInvocationId = null;
   state.selectedModelCallId = null;
@@ -914,7 +1292,8 @@ function showRunOutcome(trace, node, focus = "result") {
     // Historical errors are context, not a fabricated cause of a successful Run.
     last_failed_invocation: [...trace.invocations].reverse().find((item) => item.outcome_status === "failed") || null,
     last_failed_model_call: [...(trace.model_calls || [])].reverse().find((item) => item.error) || null,
-    terminal_events: (trace.events || []).filter((event) => /error|fail|cancel|recover|complete|run_status/.test(event.event_type)),
+    diagnostic_events: trace.diagnostic_events || [],
+    terminal_events: (trace.events || []).filter((event) => /error|fail|cancel|recover|complete|run_status|execution_exception|input_rejected/.test(event.event_type)),
   }, null, 2);
   $("#trace-detail-position").textContent = "运行结束详情";
   $("#trace-detail-prev").disabled = true;
@@ -923,11 +1302,17 @@ function showRunOutcome(trace, node, focus = "result") {
   openDetailDrawer(node);
 }
 
+function detailItems(kind) {
+  const list = state.trace?.[kind] || [];
+  if ($("#trace-only-issues").getAttribute("aria-pressed") !== "true") return list;
+  return list.filter(kind === "model_calls" ? call => call.status === "failed" : invocationIssue);
+}
+
 function navigateDetail(offset) {
   if (state.selectedRunDetail) return;
   const focus = state.selectedFocus || "call";
   if (state.selectedModelCallId) {
-    const calls = state.trace?.model_calls || [];
+    const calls = detailItems("model_calls");
     const index = calls.findIndex((item) => item.id === state.selectedModelCallId);
     const call = calls[index + offset];
     if (!call) return;
@@ -936,7 +1321,7 @@ function navigateDetail(offset) {
     showModelCall(call, node, focus);
     return;
   }
-  const invocations = state.trace?.invocations || [];
+  const invocations = detailItems("invocations");
   const index = invocations.findIndex((item) => item.id === state.selectedInvocationId);
   const invocation = invocations[index + offset];
   if (!invocation) return;
@@ -986,6 +1371,7 @@ function renderOverview(trace) {
 
 async function selectRun(id, quiet = false, revealOnMobile = false) {
   if (state.selectedRunId !== id) {
+    $("#trace-only-issues").setAttribute("aria-pressed","false");
     timelineState.pageAfter = 0;
     timelineState.previousPages = [];
     timelineState.pending = null;
@@ -995,13 +1381,17 @@ async function selectRun(id, quiet = false, revealOnMobile = false) {
     state.selectedFocus = null;
   }
   state.selectedRunId = id;
+  if (state.trace?.run.id !== id) $("#trace-content").dataset.unavailable = "";
+  $("#trace-load-error").hidden = true;
   const version = ++state.traceLoadVersion;
   const eventAfter = timelineState.pageAfter;
-  renderRuns();
+  runRequest?.abort();
+  runRequest = new AbortController();
+  if (!quiet || state.trace?.run.id !== id || timelineState.pending) traceLoading("正在加载执行详情…");
   renderConversation();
   if (!quiet) setService(true, "正在读取运行轨迹");
   try {
-    const trace = await api(`/v1/trace/runs/${encodeURIComponent(id)}?event_after=${eventAfter}&event_limit=${TRACE_EVENT_PAGE_SIZE}`);
+    const trace = await api(`/v1/trace/runs/${encodeURIComponent(id)}?event_after=${eventAfter}&event_limit=${TRACE_EVENT_PAGE_SIZE}&compact=true`,runRequest.signal);
     if (state.selectedRunId !== id || version !== state.traceLoadVersion) return;
     if (trace.run.session_id !== state.selectedSessionId) throw new Error("指定执行不属于当前会话，请检查 Trace 链接");
     // A deep-linked attempt can be outside the first 100 records. Keep it
@@ -1012,10 +1402,14 @@ async function selectRun(id, quiet = false, revealOnMobile = false) {
       state.runs.sort((a,b)=>b.created_at-a.created_at||b.attempt-a.attempt);
     }
     state.trace = trace;
+    traceLoading(null);
+    delete $("#trace-content").dataset.unavailable;
+    state.lastRunCount = state.sessions.find(s=>s.id===state.selectedSessionId)?.run_count;
     $("#trace-empty").hidden = true;
     $("#trace-content").hidden = false;
     renderConversation(!quiet);
     renderOverview(trace);
+    renderDiagnostics(trace);
     renderModelUsage(trace);
     renderFlow(trace);
     renderTimeline(trace);
@@ -1024,28 +1418,37 @@ async function selectRun(id, quiet = false, revealOnMobile = false) {
     return true;
   } catch (error) {
     if (state.selectedRunId !== id || version !== state.traceLoadVersion) return;
-    setService(false, error.message);
+    traceLoadError(error);
     return false;
   }
 }
 
-async function loadRuns(keepSelection = true) {
-  if (state.loading) return;
+async function loadRuns(keepSelection = true, background = false) {
+  if (state.loading || (background && (timelineState.pending || state.returnFocus || !$("#trace-loading").hidden))) return;
+  const sessionVersion = state.sessionLoadVersion;
+  const traceVersion = state.traceLoadVersion;
   state.loading = true;
   const button = $("#trace-refresh");
   button.disabled = true;
-  setService(false, "正在同步会话记录");
+  if (!background) setService(false, "正在同步会话记录");
   try {
     state.sessions = await api("/v1/trace/sessions?limit=200");
+    if (sessionVersion !== state.sessionLoadVersion || traceVersion !== state.traceLoadVersion) return;
     const requested = !state.selectedSessionId ? new URLSearchParams(location.search) : null;
     const preservedSession = state.selectedSessionId || requested?.get("session");
     if (preservedSession && !state.sessions.some(session => session.id === preservedSession)) {
       const matching = await api(`/v1/trace/sessions?session_id=${encodeURIComponent(preservedSession)}&limit=1`);
       state.sessions.push(...matching);
     }
+    if (sessionVersion !== state.sessionLoadVersion || traceVersion !== state.traceLoadVersion) return;
     const id = keepSelection && state.sessions.some((session) => session.id === state.selectedSessionId)
       ? state.selectedSessionId : requested?.get("session") || state.sessions[0]?.id;
     renderRuns();
+    if (background && state.trace && $("#trace-load-error").hidden && state.trace.run.id === state.selectedRunId && id === state.selectedSessionId && ["failed","succeeded","cancelled"].includes(state.trace.run.status)
+      && state.sessions.find(s=>s.id===id)?.run_count === state.lastRunCount) {
+      setService(true,"运行轨迹已同步");
+      return;
+    }
     if (id) {
       const requestedRun = requested?.get("run");
       await selectSession(id, keepSelection, requestedRun);
@@ -1080,6 +1483,25 @@ async function copyData(targetId, button) {
   }
 }
 
+for (const button of document.querySelectorAll("[data-filter]")) {
+  button.onclick=()=>{state.filter=button.dataset.filter;renderRuns();};
+}
+for (const button of document.querySelectorAll("[data-jump]")) {
+  button.onclick=()=>$(`.trace-${button.dataset.jump}-panel`).scrollIntoView({block:"start"});
+}
+$("#trace-only-issues").onclick=event=>{
+  const button=event.currentTarget;
+  button.setAttribute("aria-pressed",String(button.getAttribute("aria-pressed")!=="true"));
+  renderFlow(state.trace);
+};
+$("#trace-permalink").onclick=async event=>{
+  const button=event.currentTarget;
+  const url=new URL("/trace",location.origin);
+  url.search=new URLSearchParams({session:state.trace.run.session_id,run:state.trace.run.id});
+  try {await navigator.clipboard.writeText(url.href);button.textContent="已复制";}
+  catch {button.textContent="复制失败";}
+  setTimeout(()=>{button.textContent="复制本轮链接";},1400);
+};
 $("#trace-search").addEventListener("input", (event) => { state.search = event.target.value; renderRuns(); });
 $("#trace-refresh").addEventListener("click", () => loadRuns(true));
 $("#trace-load-older").addEventListener("click", loadOlderRuns);
@@ -1118,7 +1540,12 @@ document.addEventListener("keydown", (event) => {
     first.focus();
   }
 });
+let idleTicks = 0;
 setInterval(() => {
-  if (document.visibilityState === "visible") loadRuns(true);
+  if (document.visibilityState !== "visible") return;
+  if (!state.trace || activeStatus(state.trace.run.status) || state.trace.run.status==="recoverable" || ++idleTicks >= 4) {
+    idleTicks = 0;
+    loadRuns(true,true);
+  }
 }, 8000);
 loadRuns(false);

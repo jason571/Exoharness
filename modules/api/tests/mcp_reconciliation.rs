@@ -79,6 +79,7 @@ impl Fixture {
             .unwrap(),
         );
         let tools = Arc::new(ToolRuntime {
+            identity: None,
             execution: store,
             registry,
             skills,
@@ -477,6 +478,7 @@ async fn restart_and_archiving_retain_owned_task_and_preserve_cancelled_run() {
     .unwrap();
     let old = &f.tools;
     f.tools = Arc::new(ToolRuntime {
+        identity: None,
         execution: reopened,
         registry: old.registry.clone(),
         skills: old.skills.clone(),
@@ -640,5 +642,79 @@ async fn changed_status_schema_at_same_revision_cannot_broaden_saved_poll() {
         f.receipt(&first).await.state,
         InvocationState::OutcomeUnknown
     );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn user_revocation_hides_mcp_and_blocks_a_frozen_catalog_without_remote_execution() {
+    use exoharness_identity::{AuthStore, Database, UserCapabilityPolicy};
+    let mut f = Fixture::new(delayed()).await;
+    let ns = format!("{}_auth", f.namespace);
+    let url = f.url.clone();
+    let (auth, owner) = tokio::task::spawn_blocking(move || {
+        let store = AuthStore::open(Database::connect(&url, None, &ns).unwrap()).unwrap();
+        let code = store
+            .issue_registration_code("fixture@example.org")
+            .unwrap()
+            .unwrap();
+        store.activate_registration_code(&code.id).unwrap();
+        let session = store
+            .register_verified_user(
+                &code.email,
+                &code.code,
+                "fixture",
+                "Test",
+                "account-password",
+                100,
+            )
+            .unwrap();
+        (Arc::new(store), session.account.id)
+    })
+    .await
+    .unwrap();
+    Arc::get_mut(&mut f.tools).unwrap().identity = Some(auth.clone());
+    let profile = f.assistants.detail("test").unwrap();
+    let tools = f.tools.clone();
+    let id = owner.clone();
+    let frozen = tokio::task::spawn_blocking(move || {
+        let frozen = tools.catalog(&id, profile.clone()).unwrap();
+        assert!(frozen.snapshots().iter().any(|s| s.id == CAP));
+        auth.set_user_capability_policy(
+            &id,
+            UserCapabilityPolicy {
+                use_mcp: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut restricted = tools.catalog(&id, profile.clone()).unwrap();
+        assert!(!restricted.snapshots().iter().any(|s| s.id == CAP));
+        assert!(!restricted.capability_index().to_string().contains(CAP));
+        assert!(
+            restricted
+                .activate(&[exoharness_tools::public_name(CAP, "echo")])
+                .is_err()
+        );
+        assert!(
+            tools
+                .catalog("static-credential", profile)
+                .unwrap()
+                .snapshots()
+                .iter()
+                .any(|s| s.id == CAP)
+        );
+        frozen
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        f.tools.recheck_policy(&frozen, &owner).await,
+        Err(exoharness_tools::ToolError::Authorization)
+    ));
+    assert!(matches!(
+        f.tools.mcp_concurrency(&frozen, &owner, CAP).await,
+        Err(exoharness_tools::ToolError::Authorization)
+    ));
+    assert_eq!(f.count("echo"), 0);
     f.close().await;
 }

@@ -107,7 +107,7 @@ pub async fn main(raw: &[String]) -> Result<Value> {
         }
     }
     ensure(
-        ["run", "publish", "monitor", "status"].contains(&action.as_str()),
+        ["run", "publish", "monitor", "collect", "status"].contains(&action.as_str()),
         "Unknown evolution action",
     )?;
     let a = Args::parse(
@@ -127,6 +127,11 @@ pub async fn main(raw: &[String]) -> Result<Value> {
         return Ok(
             json!({"phase":state["phase"],"charged_tokens":exoharness_benchmark::campaign::charges(&state)?,"rounds":state["rounds"],"publications":state["publications"]}),
         );
+    }
+    if action == "collect" {
+        let policy = crate::contracts::Policy::parse(evidence::read_private(&job.policy)?)?;
+        let client = exoharness_benchmark::Management::new(&job.publication_auth)?;
+        return crate::observation::collect(&client, &policy, &root).await;
     }
     let environment = Environment::load(&job)?;
     let controller = environment.controller(&job, &root)?;

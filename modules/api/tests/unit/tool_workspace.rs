@@ -265,3 +265,187 @@ async fn persisted_source_checkpoint_replaces_large_arguments_only_after_journal
     f.sandbox.stop().await.unwrap();
     f.server.abort();
 }
+
+#[tokio::test]
+async fn encoded_file_boundary_rejects_wrong_session_mime_and_invalid_handle_before_call() {
+    let remote=mcp_server::server(mcp_server::StateData{
+        echo_input_schema:Some(json!({"type":"object","properties":{"data_base64":{"type":"string"},"mime_type":{"type":"string"}}})),
+        ..Default::default()}).await;
+    let name = exoharness_tools::public_name("mcp_server:global:_:fixture", "echo");
+    let f = fixture(vec![answer(), answer()], true).await;
+    register_mcp(&f, &remote.url).await;
+    let (session, run) = start(&f).await;
+    terminal(&f, &run).await;
+    let (second, run2) = start(&f).await;
+    terminal(&f, &run2).await;
+    let tools = f.tools.clone();
+    let (s, r) = (session.clone(), run.clone());
+    let (mut catalog, id) = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"ID3-sample").unwrap();
+        let saved = tools
+            .artifacts
+            .publish_file("user", &s, &r, "audio.mp3", file)
+            .unwrap();
+        (
+            tools
+                .catalog("user", json!({"access":{"mcp":{"mode":"all"}}}))
+                .unwrap(),
+            saved.artifact.id,
+        )
+    })
+    .await
+    .unwrap();
+    catalog.activate(std::slice::from_ref(&name)).unwrap();
+    for (s, r, handle, mime) in [
+        (&second, &run2, id.as_str(), "audio/mpeg"),
+        (&session, &run, id.as_str(), "image/jpeg"),
+        (&session, &run, "artifact-invalid", "audio/mpeg"),
+    ] {
+        let result = dispatch(
+            &f,
+            &mut catalog,
+            s,
+            r,
+            &name,
+            json!({"data_base64":handle,"mime_type":mime}),
+            "no-upload",
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(exoharness_tools::ToolError::CorrectableInput(_))
+        ));
+    }
+    assert!(
+        !remote
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r["method"] == "tools/call")
+    );
+    dispatch(
+        &f,
+        &mut catalog,
+        &session,
+        &run,
+        &name,
+        json!({"data_base64":"YWJj"}),
+        "legacy",
+    )
+    .await
+    .unwrap();
+    let calls = remote.state.requests.lock().unwrap().clone();
+    assert_eq!(
+        calls.iter().find(|r| r["method"] == "tools/call").unwrap()["params"]["arguments"]["data_base64"],
+        "YWJj"
+    );
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}
+
+#[tokio::test]
+async fn prior_delivery_resolves_only_for_declared_mcp_url_fields_in_same_conversation() {
+    let remote = mcp_server::server(mcp_server::StateData {
+        echo_input_schema: Some(json!({"type":"object","properties":{
+            "audio_url":{"type":"string","contentMediaType":"audio/mpeg"},
+            "reference_url":{"type":"string","contentMediaType":"audio/mpeg"},
+            "sound_base64":{"type":"string","contentEncoding":"base64","contentMediaType":"audio/mpeg"},
+            "image_url":{"type":"string","contentMediaType":"image/jpeg"},
+            "source_url":{"anyOf":[{"type":"string"},{"type":"null"}]},
+            "caption":{"type":"string"}
+        }})),
+        ..Default::default()
+    })
+    .await;
+    let name = exoharness_tools::public_name("mcp_server:global:_:fixture", "echo");
+    let f = fixture(vec![answer(), answer(), answer()], true).await;
+    register_mcp(&f, &remote.url).await;
+    let (session, run) = start(&f).await;
+    terminal(&f, &run).await;
+    let tools = f.tools.clone();
+    let (s, r) = (session.clone(), run.clone());
+    let (mut catalog, id) = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"ID3-recording").unwrap();
+        let saved = tools
+            .artifacts
+            .publish_file("user", &s, &r, "song.mp3", file)
+            .unwrap();
+        (
+            tools
+                .catalog("user", json!({"access":{"mcp":{"mode":"all"}}}))
+                .unwrap(),
+            saved.artifact.id,
+        )
+    })
+    .await
+    .unwrap();
+    let follow = request(
+        &f,
+        &format!("/v1/sessions/{session}/turns"),
+        json!({"prompt":"reuse the song"}),
+    )
+    .await;
+    let next = follow["run_id"].as_str().unwrap();
+    terminal(&f, next).await;
+    let (other, run2) = start(&f).await;
+    terminal(&f, &run2).await;
+    catalog.activate(std::slice::from_ref(&name)).unwrap();
+    for (s, r, args) in [
+        (&other, run2.as_str(), json!({"audio_url":id})),
+        (&session, next, json!({"image_url":id})),
+        (&session, next, json!({"source_url":"artifact-unknown"})),
+    ] {
+        let result = dispatch(&f, &mut catalog, s, r, &name, args, "no-send").await;
+        assert!(matches!(
+            result,
+            Err(exoharness_tools::ToolError::CorrectableInput(_))
+        ));
+    }
+    let original = "https://media.example.org/other.mp3";
+    dispatch(
+        &f,
+        &mut catalog,
+        &session,
+        next,
+        &name,
+        json!({"audio_url":id,"source_url":original,"caption":id,"reference_url":id,"sound_base64":id}),
+        "url",
+    )
+    .await
+    .unwrap();
+    let calls = remote.state.requests.lock().unwrap().clone();
+    let sent: Vec<_> = calls
+        .iter()
+        .filter(|x| x["method"] == "tools/call")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    let args = &sent[0]["params"]["arguments"];
+    assert_eq!(args["caption"], id);
+    assert_eq!(args["source_url"], original);
+    assert_eq!(args["reference_url"],args["audio_url"]);
+    assert_eq!(args["sound_base64"],"SUQzLXJlY29yZGluZw==");
+    let signed = url::Url::parse(args["audio_url"].as_str().unwrap()).unwrap();
+    assert_eq!(signed.path(), format!("/artifacts/{id}/song.mp3"));
+    let query: std::collections::HashMap<_, _> = signed.query_pairs().into_owned().collect();
+    let expires = query["expires"].parse::<u64>().unwrap();
+    assert_ne!(expires, 0);
+    let artifacts = f.tools.artifacts.clone();
+    tokio::task::spawn_blocking(move || {
+        let (meta, _) = artifacts
+            .open_signed(&id, "song.mp3", expires, &query["signature"])
+            .unwrap();
+        assert_eq!(meta.run_id, run);
+    })
+    .await
+    .unwrap();
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}

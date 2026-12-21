@@ -8,6 +8,11 @@
 (() => {
   // Palette selectors must match before the first paint, without waiting for auth.
   document.documentElement.classList.add("management-console");
+  // Set layout before parsing the page, even on a slow connection.
+  try {
+    if (localStorage.getItem("exoharness.management-nav") === "collapsed")
+      document.documentElement.dataset.managementNav = "collapsed";
+  } catch { /* The default layout works without storage. */ }
   const key = "exoharness.management.theme";
   let value = "dark";
   let button;

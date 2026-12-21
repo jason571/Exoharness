@@ -86,13 +86,29 @@ async fn discovery_scope_matrix_corrects_before_real_oci_html_delivery() {
                 system.contains("If material subject facts are missing and cannot be verified")
             );
             assert!(system.contains("Do not exhaustively map or fetch a source repository"));
-            assert!(system.contains("Read the primary source document once"));
+            assert!(system.contains("Use one focused extraction of the supplied page"));
+            assert!(system.contains("Do not crawl a site for a single page or guess related paths"));
+            assert!(system.contains("Read the most relevant Skill first, in a standalone call"));
+            assert!(system.contains("Choose by requested workflow and data"));
+            assert!(system.contains("single machine-readable table with observed dates and values"));
             assert!(system.contains("Prefer focused extraction or concise relevant excerpts"));
-            assert!(system.contains("do not fetch equivalent language versions, raw/blob URL variants"));
+            assert!(
+                system.contains("do not fetch equivalent language versions, raw/blob URL variants")
+            );
             assert!(!system.contains("prefer that over many differently worded queries"));
             assert!(system.contains("Batch independent known sources in one call"));
-            assert!(system.contains("Normally start with two or three focused queries"));
-            assert!(system.contains("use the latest confirmed period and label its date"));
+            assert!(
+                system.contains("Normally start with one focused query, three to five results")
+            );
+            assert!(system.contains(
+                "use a dated confirmed period only when the user did not require a specific period"
+            ));
+            assert!(system.contains(
+                "An explicitly requested metric, unit or period must not be substituted"
+            ));
+            assert!(
+                system.contains("Unpublished facts are not a tool failure or missing permission")
+            );
             assert!(system.contains("Current UTC date supplied by the host for this Run:"));
         }
         f.tasks.close().await;
@@ -108,14 +124,19 @@ async fn unchanged_discovery_mistake_is_not_dispatched_twice() {
         vec![
             tool("search_capabilities", bad.clone()),
             tool("search_capabilities", bad),
-            answer(),
+            failure_answer(),
         ],
         true,
     )
     .await;
     let (session, run) = start_prompt(&f, RAW_PROMPT).await;
     assert_eq!(terminal(&f, &run).await, RunState::Failed);
-    assert_eq!(f.upstream.requests.lock().unwrap().len(), 2);
+    {
+        let requests = f.upstream.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[2].get("tools").is_none());
+        assert!(requests[2]["max_tokens"].as_u64().unwrap() <= 1024);
+    }
     let response = saved_response(&f, &session).await;
     assert_ne!(
         response["public_notice"]["code"],
@@ -147,14 +168,19 @@ async fn changing_discovery_scopes_cannot_exceed_two_input_corrections() {
                 "search_capabilities",
                 json!({"kind":"tool","capability_id":"invented-b","query":""}),
             ),
-            answer(),
+            failure_answer(),
         ],
         true,
     )
     .await;
     let (session, run) = start_prompt(&f, RAW_PROMPT).await;
     assert_eq!(terminal(&f, &run).await, RunState::Failed);
-    assert_eq!(f.upstream.requests.lock().unwrap().len(), 3);
+    {
+        let requests = f.upstream.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests[3].get("tools").is_none());
+        assert!(requests[3]["max_tokens"].as_u64().unwrap() <= 1024);
+    }
     let response = saved_response(&f, &session).await;
     assert_ne!(
         response["public_notice"]["code"],

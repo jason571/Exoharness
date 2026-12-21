@@ -15,15 +15,14 @@ fn run_owned(tx: &mut Transaction<'_>, owner: &str, run: &str) -> Result<String>
 }
 fn state(tx: &mut Transaction<'_>, actor: &str, run: &str) -> Result<Value> {
     let row=tx.query_opt("SELECT action,reason,detail FROM execution_response_actions WHERE run_id=$1 AND actor=$2 AND action IN ('like','dislike','clear_feedback') ORDER BY sequence DESC LIMIT 1", &[&run,&actor])?;
-    Ok(match row {
-        Some(row) => {
-            let action: String = row.get(0);
-            json!({"feedback":if action=="clear_feedback" {None}else{Some(action)},"reason":row.get::<_,Option<String>>(1),"detail":row.get::<_,String>(2),"requires_tool_confirmation":true})
-        }
-        None => {
-            json!({"feedback":null,"reason":null,"detail":"","requires_tool_confirmation":true})
-        }
-    })
+    Ok(feedback(
+        row.as_ref().map(|r| r.get(0)),
+        row.as_ref().and_then(|r| r.get(1)),
+        row.as_ref().and_then(|r| r.get(2)),
+    ))
+}
+fn feedback(action: Option<String>, reason: Option<String>, detail: Option<String>) -> Value {
+    json!({"feedback":action.filter(|a|a!="clear_feedback"),"reason":reason,"detail":detail.unwrap_or_default(),"requires_tool_confirmation":true})
 }
 impl PostgresStore {
     pub fn response_feedback(&self, owner: &str, run: &str) -> Result<Value> {
@@ -45,11 +44,16 @@ impl PostgresStore {
         let mut conn = self.connection()?;
         let mut tx = conn.transaction()?;
         owned(&mut tx, owner, session)?;
-        let rows=tx.query("SELECT r.id FROM execution_turns t JOIN LATERAL (SELECT id FROM execution_runs WHERE turn_id=t.id ORDER BY attempt DESC LIMIT 1) r ON true WHERE t.session_id=$1 AND ($2::bigint IS NULL OR t.ordinal<$2) ORDER BY t.ordinal DESC LIMIT $3", &[&session,&before,&(limit as i64)])?;
+        let rows=tx.query("SELECT r.id,f.action,f.reason,f.detail FROM execution_turns t
+            JOIN LATERAL (SELECT id FROM execution_runs WHERE turn_id=t.id ORDER BY attempt DESC LIMIT 1) r ON true
+            LEFT JOIN LATERAL (SELECT action,reason,detail FROM execution_response_actions
+                WHERE run_id=r.id AND actor=$4 AND action IN ('like','dislike','clear_feedback')
+                ORDER BY sequence DESC LIMIT 1) f ON true
+            WHERE t.session_id=$1 AND ($2::bigint IS NULL OR t.ordinal<$2)
+            ORDER BY t.ordinal DESC LIMIT $3", &[&session,&before,&(limit as i64),&owner])?;
         let mut result = serde_json::Map::new();
         for row in rows {
-            let run: String = row.get(0);
-            result.insert(run.clone(), state(&mut tx, owner, &run)?);
+            result.insert(row.get(0), feedback(row.get(1), row.get(2), row.get(3)));
         }
         Ok(Value::Object(result))
     }

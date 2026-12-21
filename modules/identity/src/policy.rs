@@ -27,23 +27,12 @@ impl AuthStore {
         &self,
         user_id: &str,
     ) -> Result<Option<UserCapabilityPolicy>, AuthError> {
-        let connection = self.connection()?;
-        if !connection
+        self.connection()?
             .query_row(
-                "SELECT 1::BIGINT FROM auth_users WHERE id=?1",
-                params![user_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .is_some()
-        {
-            return Ok(None);
-        }
-        let policy = connection
-            .query_row(
-                "SELECT install_skills, install_mcp, install_tools,
-                    use_skills, use_mcp, use_tools
-             FROM auth_user_capability_policy WHERE user_id=?1",
+                "SELECT COALESCE(p.install_skills,0), COALESCE(p.install_mcp,0), COALESCE(p.install_tools,0),
+                        COALESCE(p.use_skills,1), COALESCE(p.use_mcp,1), COALESCE(p.use_tools,1)
+                 FROM auth_users u LEFT JOIN auth_user_capability_policy p ON p.user_id=u.id
+                 WHERE u.id=?1",
                 params![user_id],
                 |row| {
                     Ok(UserCapabilityPolicy {
@@ -56,9 +45,8 @@ impl AuthStore {
                     })
                 },
             )
-            .optional()?
-            .unwrap_or_default();
-        Ok(Some(policy))
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn set_user_capability_policy(
@@ -66,7 +54,17 @@ impl AuthStore {
         user_id: &str,
         policy: UserCapabilityPolicy,
     ) -> Result<UserCapabilityPolicy, AuthError> {
-        let connection = self.connection()?;
+        self.set_user_permissions(user_id, policy, None)
+    }
+
+    pub fn set_user_permissions(
+        &self,
+        user_id: &str,
+        policy: UserCapabilityPolicy,
+        choices: Option<&[String]>,
+    ) -> Result<UserCapabilityPolicy, AuthError> {
+        let connection = self.connection()?.transaction()?;
+        let default_id = crate::assistant_choices::lock_user(&connection, user_id)?;
         let changed = connection.execute(
             "INSERT INTO auth_user_capability_policy
                 (user_id, install_skills, install_mcp, install_tools,
@@ -94,6 +92,10 @@ impl AuthStore {
         if changed == 0 {
             return Err(AuthError::Validation("用户不存在".into()));
         }
+        if let Some(ids) = choices {
+            crate::assistant_choices::replace(&connection, user_id, &default_id, ids)?;
+        }
+        connection.commit()?;
         Ok(policy)
     }
 
@@ -198,13 +200,26 @@ impl AuthStore {
                 "助理 ID 必须匹配 [a-z][a-z0-9-]{0,63}".into(),
             ));
         }
-        let updated = self.connection()?.execute(
+        let tx = self.connection()?.transaction()?;
+        let old = crate::assistant_choices::lock_user(&tx, user_id)?;
+        let updated = tx.execute(
             "UPDATE auth_users SET default_agent_profile_id=?2, updated_at=?3 WHERE id=?1",
             params![user_id, profile_id, now_seconds()],
         )?;
         if updated != 1 {
             return Err(AuthError::Validation("用户不存在".into()));
         }
+        if old != profile_id {
+            tx.execute(
+                "DELETE FROM auth_user_assistant_choices WHERE user_id=?1 AND assistant_id=?2",
+                params![user_id, profile_id],
+            )?;
+            tx.execute(
+                "UPDATE auth_user_assistant_choices SET selected=0 WHERE user_id=?1 AND selected=1",
+                [user_id],
+            )?;
+        }
+        tx.commit()?;
         Ok(profile_id.to_owned())
     }
 }

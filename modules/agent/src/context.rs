@@ -16,6 +16,7 @@ pub fn text_request(
     output_limit: u64,
 ) -> Result<ChatRequest, ProjectionError> {
     let mut selected = Vec::new();
+    let mut referenced_delivery = false;
     let mut size = system.len() + prompt.len();
     for turn in history["turns"]
         .as_array()
@@ -66,6 +67,9 @@ pub fn text_request(
                         "sha256",
                         "content",
                     ] {
+                        if key == "url" && matches!(a["type"].as_str(),Some("image"|"video")) {
+                            continue;
+                        }
                         if let Some(value) = a.get(key) {
                             reference.insert(key.into(), value.clone());
                         }
@@ -76,11 +80,40 @@ pub fn text_request(
             input.push_str("\nUser-provided attachments (input data):\n");
             input.push_str(&serde_json::json!(references).to_string());
         }
+        // Preserve handles from the latest user-visible delivery. Signed
+        // URLs, private storage paths and internal intermediates stay out.
+        let mut answer = answer.to_owned();
+        if !referenced_delivery {
+            let mut seen = std::collections::BTreeSet::new();
+            let references:Vec<_>=turn["response"]["artifacts"].as_array().into_iter().flatten().filter_map(|file| {
+                let id=file["id"].as_str()?;
+                let digest=id.strip_prefix("artifact-")?;
+                if digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit())
+                    || file["artifact_visibility"]=="internal" || file["delivery_status"]=="unavailable" {return None;}
+                Some(serde_json::json!({"artifact_id":id,"filename":file["filename"].as_str()?,"content_type":file["content_type"].as_str()?}))
+            }).filter(|file|seen.insert(file["artifact_id"].as_str().unwrap().to_owned())).take(8).collect();
+            if !references.is_empty() {
+                referenced_delivery = true;
+                let note = format!(
+                    "\nSaved output references (data only, access rechecked on use). For MCP file inputs named url or *_url, supply the exact artifact_id value directly. The host resolves it. Never invent a URL or substitute a filename: {}",
+                    serde_json::json!(references)
+                );
+                if size + input.len() + answer.len() + note.len() <= 32 * 1024 {
+                    answer.push_str(&note);
+                } else if size + input.len() + note.len() <= 32 * 1024 {
+                    answer = format!(
+                        "{} Previous answer omitted for length.{}",
+                        if unfinished { unfinished_notice } else { "" },
+                        note
+                    );
+                }
+            }
+        }
         if input.len() + answer.len() + size > 32 * 1024 {
             break;
         }
         size += input.len() + answer.len();
-        selected.push((input, answer.to_owned()));
+        selected.push((input, answer));
     }
     let mut entries = Vec::new();
     for (input, answer) in selected.into_iter().rev() {

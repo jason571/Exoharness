@@ -67,8 +67,76 @@ pub async fn run(
                     .request_tools(&state.entries, tools)
                     .iter()
                     .any(|tool| tool.name == pending.call.name)
+                    && !(crate::workflow::workflow_view(&state.entries).is_none()
+                        && crate::skill_context::evidence_stage(&state.entries).is_some()
+                        && driver
+                            .tools(tools)
+                            .iter()
+                            .any(|t| t.name == pending.call.name))
+                    && !driver.independent_pending(&state.entries, &pending.call)
                 {
+                    // A committed workflow can narrow the next stage after
+                    // this batch was proposed. Discard only unsubmitted work
+                    // and replan; completed delivery must not become a failure
+                    // merely because an older batch still contains a renderer.
+                    if crate::workflow::workflow_view(&state.entries).is_some()
+                        && driver
+                            .tools(tools)
+                            .iter()
+                            .any(|tool| tool.name == pending.call.name)
+                    {
+                        state.pending.clear();
+                        if !persist(driver, state).await {
+                            return RunOutcome::Stopped(StopReason::PersistenceFailed);
+                        }
+                        if let Err(reason) = driver.record_notice(serde_json::json!({
+                            "type":"execution_exception","source":"workflow_stage","severity":"warning",
+                            "recoverable":true,"proposal_not_submitted":true,"reason":"committed_stage_changed"
+                        })).await {
+                            return stop(driver, state, reason).await;
+                        }
+                        continue;
+                    }
                     return stop(driver, state, StopReason::InvalidProposal).await;
+                }
+                if let Some(id) = crate::workflow::published_again(&state.entries, &pending.call) {
+                    let notice = serde_json::json!({"type":"execution_review","reason":"already_published_revision","previous_invocation_id":id,"proposal_not_submitted":true});
+                    state.pending.remove(0);
+                    if state.pending.is_empty() {
+                        state.repeat_finalization |= state.publication_reviewed;
+                        state.publication_reviewed = true;
+                        state.review_pending = Some(format!(
+                            "The identical workspace revision and outputs were already published by {id}. Reuse its confirmed files. Do not repeat this execution. Finish if the request is satisfied."
+                        ));
+                    }
+                    if !persist(driver, state).await {
+                        return RunOutcome::Stopped(StopReason::PersistenceFailed);
+                    }
+                    if let Err(reason) = driver.record_notice(notice).await {
+                        return stop(driver, state, reason).await;
+                    }
+                    continue;
+                }
+                if let Some(id) = crate::source_review::redundant(&state.entries, &pending.call) {
+                    let notice = serde_json::json!({"type":"execution_review","reason":"source_already_requested","previous_invocation_id":id,"proposal_not_submitted":true});
+                    state.pending.remove(0);
+                    // An independent proposal in the batch can still run.
+                    if state.pending.is_empty() {
+                        if state.source_reviews >= 2 {
+                            return stop(driver, state, StopReason::RepeatedCall).await;
+                        }
+                        state.source_reviews += 1;
+                        state.review_pending = Some(format!(
+                            "Duplicate retrieval skipped. Inspect receipt {id} and saved ranges. Use a different verified source for any gap or finish with confirmed facts."
+                        ));
+                    }
+                    if !persist(driver, state).await {
+                        return RunOutcome::Stopped(StopReason::PersistenceFailed);
+                    }
+                    if let Err(reason) = driver.record_notice(notice).await {
+                        return stop(driver, state, reason).await;
+                    }
+                    continue;
                 }
                 if state.tool_calls >= policy.max_tool_calls {
                     return stop(driver, state, StopReason::ToolBudget).await;
@@ -93,6 +161,19 @@ pub async fn run(
                     continue;
                 }
                 if crate::recovery_budget::unchanged(state, &pending.call) {
+                    if pending.call.name == "sandbox_run"
+                        && !state.sandbox_reviewed
+                        && !state.sandbox_recovery_targets.is_empty()
+                    {
+                        state.sandbox_reviewed = true;
+                        state.review_pending=Some("Unchanged failed command skipped. Inspect stderr. Correct the saved workspace using workspace_edit and its current revision before running it again. For a missing key, check the source data or explicitly represent the gap. Never invent values.".into());
+                        state.pending.clear();
+                        if !persist(driver, state).await {
+                            return RunOutcome::Stopped(StopReason::PersistenceFailed);
+                        }
+                        if let Err(reason)=driver.record_notice(serde_json::json!({"type":"execution_review","reason":"unchanged_failed_source","proposal_not_submitted":true})).await{return stop(driver,state,reason).await;}
+                        continue;
+                    }
                     return stop(driver, state, StopReason::UnchangedCorrection).await;
                 }
                 if !state
@@ -130,6 +211,10 @@ pub async fn run(
                     return RunOutcome::Stopped(StopReason::PersistenceFailed);
                 }
             }
+            if pending.call.name == "activate_tools" && pending.call.arguments.get("mode").is_none()
+            {
+                driver.batch_selection(&state.pending[1..]);
+            }
             let receipt = match driver.invoke(&pending.key, &pending.call).await {
                 Ok(receipt) => receipt,
                 Err(reason) => return stop(driver, state, reason).await,
@@ -161,7 +246,11 @@ pub async fn run(
             }
             state.recovery_active |= correctable || recoverable || sandbox_correctable;
             if receipt.state == ReceiptState::Completed {
-                crate::input_correction::completed(state, &pending.call.name, receipt.performed_execution);
+                crate::input_correction::completed(
+                    state,
+                    &pending.call.name,
+                    receipt.performed_execution,
+                );
                 crate::sandbox_recovery::completed(state, &pending.call, &receipt);
             }
             state.entries.push(JournalEntry::ToolExchange {
@@ -212,10 +301,28 @@ pub async fn run(
         if state.model_calls >= policy.max_model_calls {
             return stop(driver, state, StopReason::ModelBudget).await;
         }
+        // A correction after optional narrowing must not resend the same
+        // schema gap. Restore only still-active tools from the verified Skill.
+        // A required publication checkpoint always takes precedence.
+        let restore_entry = state.model_correction == Some(crate::ModelCorrection::ToolNotLoaded)
+            && crate::skill_context::evidence_stage(&state.entries).is_some()
+            && crate::workflow::workflow_view(&state.entries).is_none()
+            && !crate::workflow::workflow_required(&state.entries);
         let active_tools = if state.repeat_finalization {
             vec![]
         } else {
-            driver.request_tools(&state.entries, tools)
+            let mut schemas = driver.request_tools(&state.entries, tools);
+            if restore_entry
+                && let Some((_, workflow)) = crate::skill_context::evidence_stage(&state.entries)
+            {
+                for tool in driver.tools(tools) {
+                    if workflow.contains(&tool.name) && !schemas.iter().any(|s| s.name == tool.name)
+                    {
+                        schemas.push(tool);
+                    }
+                }
+            }
+            schemas
         };
         let discovery_system;
         let system = if let Some(discovery) = driver.initial_discovery() {
@@ -247,6 +354,20 @@ pub async fn run(
         } else {
             request_system
         };
+        let phase_system;
+        let request_system = if !restore_entry
+            && let Some((next, _)) = crate::skill_context::evidence_stage(&state.entries)
+            && next
+                .iter()
+                .all(|name| active_tools.iter().any(|t| t.name == *name))
+        {
+            phase_system = format!(
+                "{request_system}\nThe Skill is now in its authoring stage. Use the current authoring tools with confirmed material. Use only tools listed in the current request. Do not guess links, expand the scope or reload for optional details. If a required fact really is missing, explicitly select its tool with activate_tools mode=add before calling it."
+            );
+            phase_system.as_str()
+        } else {
+            request_system
+        };
         let mut request = match project_request(
             request_system,
             &state.entries,
@@ -258,9 +379,31 @@ pub async fn run(
             Err(_) => return stop(driver, state, StopReason::InvalidProposal).await,
         };
         if let Some(correction) = state.model_correction {
+            let correction_guidance = if correction == crate::ModelCorrection::ToolNotLoaded
+                && restore_entry
+            {
+                "The previous proposal was never submitted. Active Skill schemas have been restored for this correction. Prefer the authoring tool with the confirmed facts. Use retrieval only for specific missing evidence."
+            } else if correction == crate::ModelCorrection::ToolNotLoaded
+                && crate::workflow::workflow_view(&state.entries).is_some_and(|view| !view.required)
+            {
+                "The proposal used an interface outside the completed phase's current schemas. It was not submitted. Review the host completion receipt before loading tools again: already published files need no second publication or execution. If the original user request is satisfied, answer with those results. Only a concrete unmet requirement justifies reopening another authorized operation."
+            } else {
+                correction.guidance()
+            };
             request.messages.push(exoharness_contracts::model::Message::RuntimeData {
-                text: format!("Host model-response diagnostic: {} Analyze this cause before proceeding. This permits one bounded correction and grants no execution permissions.", correction.guidance()),
+                text: format!("Host model-response diagnostic: {correction_guidance} Analyze this cause before proceeding. This permits one bounded correction and grants no execution permissions."),
             });
+        }
+        if let Some(text) = &state.review_pending {
+            request
+                .messages
+                .push(exoharness_contracts::model::Message::RuntimeData { text: text.clone() });
+        }
+        if let Some(guidance) = crate::completion_guidance::guidance(&state.entries) {
+            request.messages.push(guidance);
+        }
+        if let Some(guidance) = crate::input_correction::guidance(state) {
+            request.messages.push(guidance);
         }
         if let Some(guidance) = crate::run_budget::guidance(state, policy) {
             request.messages.push(guidance);
@@ -273,9 +416,39 @@ pub async fn run(
                 }).to_string(),
             });
         }
-        if serde_json::to_vec(&request).map_or(true, |bytes| bytes.len() > policy.max_context_bytes)
+        let mut request_size = match serde_json::to_vec(&request) {
+            Ok(encoded) if encoded.len() <= policy.max_context_bytes => encoded.len() as u64,
+            _ => return stop(driver, state, StopReason::ContextBudget).await,
+        };
+        if let Some(forecast) =
+            crate::run_budget::constrain(state, policy, request_size, &mut request)
         {
-            return stop(driver, state, StopReason::ContextBudget).await;
+            if driver.record_notice(forecast).await.is_err() {
+                return stop(driver, state, StopReason::PersistenceFailed).await;
+            }
+            return stop(driver, state, StopReason::TokenBudget).await;
+        }
+        // Optional data must not displace evidence or spend the recovery reserve.
+        // The projected request always starts with a system message.
+        if let Some(text) = &state.history_evidence
+            && !state.recovery_active && state.review_pending.is_none()
+            && crate::workflow::partial_delivery(&state.entries).is_none()
+        {
+            let extra = exoharness_contracts::model::Message::RuntimeData { text: text.clone() };
+            if let Ok(encoded) = serde_json::to_vec(&extra) {
+                let expanded = request_size + encoded.len() as u64 + 1;
+                // Recompute the remaining allowance. Provider limits can
+                // legitimately exceed the Run budget even with no history.
+                let admitted_limit = request.output_token_limit;
+                if expanded <= policy.max_context_bytes as u64
+                    && crate::run_budget::constrain(state, policy, expanded, &mut request).is_none()
+                {
+                    request.messages.insert(1, extra);
+                    request_size = expanded;
+                } else {
+                    request.output_token_limit = admitted_limit;
+                }
+            }
         }
         let recovery_reserved = match crate::recovery_budget::reserve(
             state,
@@ -326,8 +499,14 @@ pub async fn run(
         state.in_flight_model = None;
         let corrected_model_proposal = state.model_correction.take().is_some();
         crate::recovery_budget::settle(state, recovery_reserved, &completion.usage);
+        state.last_input_sample = completion
+            .usage
+            .input_tokens
+            .filter(|n| *n > 0)
+            .map(|n| (n, request_size));
         state.add_usage(&completion.usage);
-        if state.recovery_active && state.recovery_tokens > state.recovery_token_limit {
+        state.review_pending = None;
+        if recovery_reserved > 0 && state.recovery_tokens > state.recovery_token_limit {
             return stop(driver, state, StopReason::RecoveryTokenBudget).await;
         }
         if corrected_model_proposal

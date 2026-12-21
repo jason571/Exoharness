@@ -11,6 +11,7 @@ fn fixture() -> Catalog {
         tool,
     };
     Catalog {
+        user_policy: None,
         profile: json!({}),
         records: BTreeMap::new(),
         bindings: [(binding.tool.name.clone(), binding)].into(),
@@ -18,8 +19,50 @@ fn fixture() -> Catalog {
         read: BTreeSet::new(),
         discovery_key: None,
         execution_selected: false,
+        context_reader: false,
+            retain_batch:false,
         model_choices: BTreeMap::new(),
     }
+}
+
+#[test]
+fn result_reader_context_does_not_change_manual_selection_or_execution_requirements() {
+    let mut catalog = fixture();
+    let tool = native::result_reader();
+    let name = tool.name.clone();
+    catalog.bindings.insert(
+        name.clone(),
+        Binding {
+            capability: crate::CATALOG_ID.into(),
+            revision: 1,
+            raw_name: name.clone(),
+            tool,
+        },
+    );
+    let snapshots = catalog.snapshots();
+    assert!(catalog.binding(&name).is_none());
+    assert_eq!(catalog.schemas().len(), 3);
+    catalog.set_result_reader_context(true);
+    assert!(catalog.binding(&name).is_some());
+    assert_eq!(catalog.schemas().len(), 4);
+    assert!(catalog.active.is_empty());
+    assert!(!catalog.requires_execution());
+    assert_eq!(catalog.snapshots(), snapshots);
+    catalog.set_result_reader_context(false);
+    assert!(catalog.binding(&name).is_none());
+    assert_eq!(catalog.schemas().len(), 3);
+    catalog
+        .activate_with_mode(std::slice::from_ref(&name), "add")
+        .unwrap();
+    catalog.set_result_reader_context(true);
+    assert_eq!(
+        catalog.schemas().len(),
+        4,
+        "context view must not duplicate a manually selected schema"
+    );
+    catalog.set_result_reader_context(false);
+    assert!(catalog.binding(&name).is_some());
+    assert!(!catalog.requires_execution());
 }
 
 fn add_skill(catalog: &mut Catalog, name: &str, description: &str) {
@@ -803,4 +846,76 @@ fn skill_stage_resources_require_exact_existing_text_files_and_keep_legacy_contr
     let mut binary = files.clone();
     binary.insert("reference.md".into(), vec![255, 254]);
     assert!(crate::skill_context::compile(&catalog, "skill", 3, root, &binary).is_none());
+}
+
+#[test]
+fn task_candidates_are_bounded_authorized_and_never_auto_execute() {
+    let mut catalog = many_tools();
+    let index = catalog.task_index("请使用create_plan");
+    let first = &index["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "mcp:workflow")
+        .unwrap()["candidate_tools"][0];
+    assert_eq!(first["name"], "public_create_plan");
+    assert!(!index.to_string().contains("FULL SCHEMA"));
+    assert!(!catalog.requires_execution());
+    assert_eq!(catalog.schemas().len(), native::base().len());
+    assert!(
+        !catalog
+            .task_index("operation")
+            .to_string()
+            .contains("candidate_tools")
+    );
+    catalog.bindings.remove("public_create_plan");
+    assert!(
+        !catalog
+            .task_index("请使用create_plan")
+            .to_string()
+            .contains("public_create_plan")
+    );
+}
+
+#[test]
+fn entry_schema_hints_do_not_require_execution_but_explicit_loading_does() {
+    let mut catalog = many_tools();
+    let names = vec!["create_plan".into()];
+    let selected = catalog.selection(&names, "add").unwrap();
+    let receipt = catalog.commit_selection(selected, "add", false);
+    assert_eq!(receipt["executed"], false);
+    assert_eq!(receipt["loaded"], json!(["public_create_plan"]));
+    assert!(!catalog.requires_execution());
+    catalog.activate_with_mode(&names, "add").unwrap();
+    assert!(catalog.requires_execution());
+}
+
+#[test]
+fn authorized_small_directory_has_direct_activation_without_a_schema_round_trip() {
+    let mut catalog=many_tools();
+    catalog.bindings.retain(|_,b| b.raw_name.ends_with("_plan"));
+    let full=catalog.capability_index();
+    let compact=catalog.task_index("prepare a report");
+    assert!(full["items"][0]["discover"].is_object());
+    assert!(compact["items"][0].get("discover").is_none());
+    let names:Vec<String>=serde_json::from_value(compact["items"][0]["activation_names"].clone()).unwrap();
+    assert_eq!(names.len(),2);
+    assert!(names.iter().all(|n| catalog.bindings.contains_key(n)));
+    assert!(!compact.to_string().contains("FULL SCHEMA"));
+    assert_eq!(catalog.schemas().len(),native::base().len());
+}
+
+#[test]
+fn evidence_stage_only_selects_disjoint_authorized_skill_entry_tools() {
+    let catalog=many_tools();
+    let compile=|reads:u32,source:&str,next:&str| {
+        let spec=json!({"version":1,"auto_activate_entry":true,"entry_tools":["create_plan","render_plan"],"stages":[{"tools":["create_plan","render_plan"],"omit_sections":[]}],"evidence_stage":{"reads":reads,"sources":[source],"next":[next]}});
+        let files=[("context-stages.json".to_string(),serde_json::to_vec(&spec).unwrap())].into();
+        crate::skill_context::compile(&catalog,"skill",1,"# Read",&files)
+    };
+    let c=compile(1,"create_plan","render_plan").unwrap();
+    assert_eq!(c["evidence_stage"]["next"],json!(["public_render_plan"]));
+    for (n,s,t) in [(0,"create_plan","render_plan"),(2,"create_plan","unknown"),(17,"create_plan","render_plan"),(1,"create_plan","create_plan"),(1,"create_plan","operation_8")] {
+        assert!(compile(n,s,t).is_none());
+    }
 }

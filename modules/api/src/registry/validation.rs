@@ -19,6 +19,7 @@ use serde_json::Value;
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     pub confirm: bool,
+    pub expected_revision: Option<i64>,
     #[serde(default)]
     pub actor: Option<String>,
 }
@@ -38,7 +39,12 @@ pub(super) async fn validate(
     }
     state
         .mcp
-        .validate(RegistryAccess::Administrator, id, principal.id)
+        .validate_revision(
+            RegistryAccess::Administrator,
+            id,
+            principal.id,
+            request.expected_revision,
+        )
         .await
         .map(Json)
         .map_err(Into::into)

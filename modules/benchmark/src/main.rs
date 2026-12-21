@@ -9,7 +9,7 @@ async fn main() {
     }
     if args.is_empty() || args == ["--help"] {
         println!(
-            "exoharness-benchmark suite|plan|run|compare|accept|review|gdpevo|validate [options]\nNative Rust evaluation; no Python runtime. Use --allow-model-requests to execute real tasks."
+            "exoharness-benchmark suite|plan|run|compare|accept|review|gdpevo|validate|audio-match [options]\nNative Rust evaluation; no Python runtime. Use --allow-model-requests to execute real tasks."
         );
         return;
     }

@@ -199,3 +199,197 @@ async fn changed_workspace_source_is_not_advertised_as_a_previously_verified_pro
     assert!(invocation(&f,&session,&next,3).await.result.unwrap().get("execution_recipe").is_none());
     f.tasks.close().await;f.sandbox.stop().await.unwrap();f.server.abort();
 }
+
+#[tokio::test]
+async fn delivery_retries_only_transient_get_and_never_repeats_generation() {
+    for (faults, gets, expected) in [
+        (vec![503], 2, RunState::Succeeded),
+        (vec![502, 504], 2, RunState::Failed),
+        (vec![403], 1, RunState::Failed),
+        (vec![429], 1, RunState::Failed),
+    ] {
+        let remote = mcp_server::server(mcp_server::StateData {
+            declared_audio: true,
+            file_faults: std::sync::Mutex::new(faults.into()),
+            ..Default::default()
+        })
+        .await;
+        let name = exoharness_tools::public_name("mcp_server:global:_:fixture", "echo");
+        let f = fixture(
+            vec![
+                tool("activate_tools", json!({"names":[name]})),
+                tool(&name, json!({"text":"once"})),
+                answer(),
+            ],
+            true,
+        )
+        .await;
+        register_mcp(&f, &remote.url).await;
+        let (session, run) = start(&f).await;
+        assert_eq!(terminal(&f, &run).await, expected);
+        assert_eq!(remote.state.file_headers.lock().unwrap().len(), gets);
+        assert_eq!(
+            remote
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|v| v["method"] == "tools/call")
+                .count(),
+            1
+        );
+        let receipt = invocation(&f, &session, &run, 2).await.result.unwrap();
+        let store = f.store.clone();
+        let detail = tokio::task::spawn_blocking(move || {
+            store
+                .conversation_detail("user", &session, None, 8)
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        let response = &detail["turns"][0]["response"];
+        if expected == RunState::Failed {
+            assert_eq!(response["artifacts"], json!([]));
+            assert_eq!(response["public_notice"]["code"], "delivery_unavailable");
+            assert_eq!(
+                receipt["_host_delivered_artifacts"][0]["delivery_status"],
+                "unavailable"
+            );
+        } else {
+            assert!(response["artifacts"][0]["url"].is_string());
+        }
+        f.tasks.close().await;
+        f.sandbox.stop().await.unwrap();
+        f.server.abort();
+    }
+}
+
+#[tokio::test]
+async fn owned_audio_handle_is_encoded_only_on_the_mcp_wire() {
+    let remote=mcp_server::server(mcp_server::StateData{
+        echo_input_schema:Some(json!({"type":"object","properties":{"data_base64":{"type":"string"},"mime_type":{"type":"string"}},"required":["data_base64","mime_type"]})),
+        extra_result:Some(json!({"content":[{"type":"text","text":"accepted"}]})),
+        ..Default::default()}).await;
+    let name = exoharness_tools::public_name("mcp_server:global:_:fixture", "echo");
+    let f = fixture(
+        vec![
+            tool("activate_tools", json!({"names":[name]})),
+            json!({"fixture_forward_artifact":name}),
+            answer(),
+        ],
+        true,
+    )
+    .await;
+    register_mcp(&f, &remote.url).await;
+    let session = request(&f, "/v1/sessions", json!({"title":null})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let encoded = STANDARD.encode(b"ID3-sample-unique-wire-contents-0192");
+    let run=request(&f,&format!("/v1/sessions/{session}/turns"),json!({"prompt":"Send the attached audio","attachments":[{"type":"audio","name":"input.mp3","mime_type":"audio/mpeg","data":encoded}]})).await["run_id"].as_str().unwrap().to_owned();
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    let calls = remote.state.requests.lock().unwrap().clone();
+    let calls: Vec<_> = calls
+        .iter()
+        .filter(|r| r["method"] == "tools/call")
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"]["arguments"]["data_base64"], encoded);
+    let model = f.upstream.requests.lock().unwrap().clone();
+    assert!(!json!(model).to_string().contains(&encoded));
+    assert!(json!(model).to_string().contains("host encodes"));
+    let receipt = invocation(&f, &session, &run, 2).await;
+    assert!(
+        receipt.intent.arguments["data_base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("artifact-")
+    );
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}
+#[tokio::test]
+async fn generated_song_is_available_to_a_second_turn_without_reupload_or_replay() {
+    let remote = mcp_server::server(mcp_server::StateData {
+        declared_audio: true,
+        echo_input_schema: Some(json!({"type":"object","properties":{"text":{"type":"string"},"audio_url":{"type":"string"}},"additionalProperties":false})),
+        ..Default::default()
+    }).await;
+    let name = exoharness_tools::public_name("mcp_server:global:_:fixture", "echo");
+    let f = fixture(
+        vec![
+            tool("activate_tools", json!({"names":[name]})),
+            tool(&name, json!({"text":"compose"})),
+            answer(),
+            tool("activate_tools", json!({"names":[name]})),
+            json!({"fixture_forward_artifact":name,"fixture_url":true}),
+            answer(),
+        ],
+        true,
+    )
+    .await;
+    register_mcp(&f, &remote.url).await;
+    let (session, run) = start_prompt(&f, "生成一首原创宣传歌曲").await;
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    let result = invocation(&f, &session, &run, 2).await.result.unwrap();
+    let card = &result["_host_delivered_artifacts"][0];
+    let id = card["artifact_id"].as_str().unwrap();
+    remote
+        .state
+        .extra_results
+        .lock()
+        .unwrap()
+        .push_back(json!({"content":[{"type":"text","text":"received original song"}]}));
+    let next = request(
+        &f,
+        &format!("/v1/sessions/{session}/turns"),
+        json!({"prompt":"用上一首歌做完整 MV，保留人声"}),
+    )
+    .await;
+    let rid = next["run_id"].as_str().unwrap();
+    assert_ne!(rid, run);
+    assert_eq!(terminal(&f, rid).await, RunState::Succeeded);
+    let recorded = invocation(&f, &session, rid, 2).await;
+    assert_eq!(recorded.intent.arguments, json!({"audio_url":id}));
+    let calls: Vec<_> = remote
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|x| x["method"] == "tools/call")
+        .cloned()
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["params"]["arguments"], json!({"text":"compose"}));
+    let url = url::Url::parse(
+        calls[1]["params"]["arguments"]["audio_url"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(url.path().contains(id));
+    let response = exoharness_api::media_router(f.tools.artifacts.clone(), 9790)
+        .oneshot(
+            Request::builder()
+                .uri(format!("{}?{}", url.path(), url.query().unwrap()))
+                .header("host", "127.0.0.1:9790")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        &response.into_body().collect().await.unwrap().to_bytes()[..],
+        b"completed audio bytes"
+    );
+    let model = f.upstream.requests.lock().unwrap().clone();
+    assert!(model[3].to_string().contains(id));
+    assert!(!model[3].to_string().contains("signature="));
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}

@@ -24,11 +24,17 @@ fn normalized(value: &str) -> String {
         .join(" ")
 }
 pub(crate) fn score(query: &str, name: &str, description: &str) -> usize {
-    let words = crate::discovery::terms(query);
+    rank(
+        &crate::discovery::terms(query),
+        normalized(query) == normalized(name),
+        name,
+        description,
+    )
+}
+fn rank(words: &[String], exact: bool, name: &str, description: &str) -> usize {
     if words.is_empty() {
         return 1;
     }
-    let exact = normalized(query) == normalized(name);
     let name = name.to_lowercase();
     let description = description.to_lowercase();
     words
@@ -59,9 +65,105 @@ impl Catalog {
             .expect("well-formed unscoped native discovery")
     }
 
+    /// Supply bounded candidate names alongside the
+    /// initial service summaries. This never loads schemas or executes tools.
+    pub fn task_index(&mut self, prompt: &str) -> Value {
+        let mut index = self.capability_index();
+        if prompt.trim().is_empty() {
+            return index;
+        }
+        // Only the initial projection is compact. The paginated directory
+        // retains full navigation and disambiguation metadata.
+        let mut names_left = 24;
+        if let Some(items) = index["items"].as_array_mut() {
+            for item in items {
+                let Some(item) = item.as_object_mut() else {
+                    continue;
+                };
+                item.remove("discover");
+                item.remove("id_usage");
+                if item["id"] == crate::SANDBOX_ID {
+                    if self
+                        .bindings
+                        .get("sandbox_run")
+                        .is_some_and(|b| b.capability == crate::SANDBOX_ID)
+                    {
+                        item.insert("entry_tool".into(), json!("sandbox_run"));
+                    }
+                    continue;
+                }
+                let count = item["tool_count"].as_u64().unwrap_or_default() as usize;
+                if count == 0 || count > 5 || count > names_left {
+                    continue;
+                }
+                let names: Vec<_> = self
+                    .bindings
+                    .values()
+                    .filter(|b| item["id"] == b.capability)
+                    .map(|b| b.tool.name.as_str())
+                    .collect();
+                if names.len() == count && names.iter().all(|n| n.len() <= 80) {
+                    names_left -= count;
+                    item.insert("activation_names".into(), json!(names));
+                }
+            }
+        }
+        let mut matches = Vec::new();
+        let terms = crate::discovery::terms(prompt);
+        let terms: Vec<_> = terms
+            .into_iter()
+            .filter(|w| w.chars().count() > 1 && w.len() <= 128)
+            .take(128)
+            .collect();
+        for binding in self
+            .bindings
+            .values()
+            .filter(|b| b.capability != crate::CATALOG_ID)
+        {
+            let exact = terms.iter().any(|t| {
+                t.eq_ignore_ascii_case(&binding.raw_name)
+                    || t.eq_ignore_ascii_case(&binding.tool.name)
+            });
+            let rank = if exact {
+                usize::MAX
+            } else {
+                rank(&terms, false, &binding.raw_name, &binding.tool.description)
+            };
+            if rank >= 2 && binding.raw_name.len() <= 128 {
+                matches.push((rank, binding));
+            }
+        }
+        matches.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+        let cutoff = matches.get(3).map_or(0, |(rank, _)| *rank);
+        for (rank, binding) in matches.into_iter().take(3) {
+            if rank <= cutoff {
+                break;
+            }
+            if let Some(item) = index["items"].as_array_mut().and_then(|items| {
+                items
+                    .iter_mut()
+                    .find(|item| item["id"] == binding.capability)
+            }) {
+                if item.get("candidate_tools").is_none() {
+                    item["candidate_tools"] = json!([]);
+                }
+                item["candidate_tools"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":binding.tool.name,"raw_name":binding.raw_name}));
+            }
+        }
+        index
+    }
+
     fn providers(&self, query: &str) -> Vec<Value> {
         let mut groups: BTreeMap<&str, Vec<&crate::Binding>> = BTreeMap::new();
         for binding in self.bindings.values() {
+            // Internal receipt access is advertised by an exact saved-data
+            // reference, not as another external service for task routing.
+            if binding.capability == crate::CATALOG_ID {
+                continue;
+            }
             groups.entry(&binding.capability).or_default().push(binding);
         }
         ranked(
@@ -111,7 +213,7 @@ impl Catalog {
         let results = if kind == Some("capability") {
             self.providers(query)
         } else {
-            let tools = self.bindings.values().filter(|b| scope.is_none_or(|id| id == b.capability))
+            let tools = self.bindings.values().filter(|_| kind!=Some("skill")).filter(|b| scope.is_none_or(|id| id == b.capability))
                 .filter(|b| names.is_empty() || names.iter().any(|name| name == &b.raw_name || name == &b.tool.name))
                 .map(|b| {
                     let exact = !query.trim().is_empty() && [&b.raw_name, &b.tool.name, &b.capability].iter()

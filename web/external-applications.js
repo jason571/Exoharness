@@ -1,5 +1,61 @@
 "use strict";
 (() => {
+  // src/external-call-examples.ts
+  function externalCallExamples(endpoint) {
+    const base = endpoint.replace(/\/+$/, "");
+    const headers = [
+      "  -H 'Authorization: Bearer <APP_KEY>'",
+      "  -H 'X-Exoharness-Client-Id: <APP_ID>'",
+      "  -H 'X-Exoharness-User-Id: <USER_ID>'"
+    ];
+    const continuation = " " + String.fromCharCode(92) + "\n";
+    const message2 = JSON.stringify({ prompt: "\u4F60\u597D\uFF0C\u4ECB\u7ECD\u4E00\u4E0B\u4F60\u81EA\u5DF1", stream: true, attachments: [] });
+    const direct = [
+      `curl --fail-with-body -sS -N -X POST '${base}/chat'`,
+      ...headers,
+      "  -H 'Idempotency-Key: <MESSAGE_ID>'",
+      "  -H 'Content-Type: application/json'",
+      "  -H 'Accept: text/event-stream'"
+    ];
+    return {
+      task: [
+        `curl --fail-with-body -sS -X POST '${base}/runs'`,
+        ...headers,
+        "  -H 'Idempotency-Key: <TASK_ID>'",
+        "  -H 'Content-Type: application/json'",
+        `  --data-raw '${JSON.stringify({ workflow: "skill:<SKILL_NAME>", input: {} })}'`
+      ].join(continuation),
+      tasks: [
+        `curl --fail-with-body -sS '${base}/runs?active=true'`,
+        ...headers
+      ].join(continuation),
+      chat: [...direct, `  --data-raw '${message2}'`].join(continuation),
+      resume: [...direct, "  -H 'Last-Event-ID: <LAST_EVENT_ID>'", `  --data-raw '${message2}'`].join(continuation),
+      create: [
+        `curl --fail-with-body -sS -X POST '${base}/sessions'`,
+        ...headers,
+        "  -H 'Idempotency-Key: conversation-default'",
+        "  -H 'Content-Type: application/json'",
+        `  --data-raw '${JSON.stringify({ title: "\u7528\u6237\u5BF9\u8BDD" })}'`
+      ].join(continuation),
+      message: [
+        `curl --fail-with-body -sS -X POST '${base}/sessions/<SESSION_ID>/turns'`,
+        ...headers,
+        "  -H 'Content-Type: application/json'",
+        `  --data-raw '${JSON.stringify({ prompt: "\u4F60\u597D\uFF0C\u4ECB\u7ECD\u4E00\u4E0B\u4F60\u81EA\u5DF1", attachments: [] })}'`
+      ].join(continuation),
+      events: [
+        `curl --fail-with-body -sS -N '${base}/runs/<RUN_ID>/events'`,
+        ...headers,
+        "  -H 'Accept: text/event-stream'"
+      ].join(continuation),
+      history: [
+        `curl --fail-with-body -sS '${base}/sessions/<SESSION_ID>?turn_limit=8'`,
+        ...headers
+      ].join(continuation)
+    };
+  }
+
   // src/external-applications.ts
   var $ = (id) => {
     const el = document.getElementById(id);
@@ -11,7 +67,33 @@
   var applications = [];
   var selected = null;
   var busy = false;
-  var requiredDevice = false;
+  var tabs = [...document.querySelectorAll("[data-external-tab]")];
+  function selectTab(name, focus = false) {
+    const active = name === "examples" ? "examples" : "applications";
+    for (const tab of tabs) {
+      const selected2 = tab.dataset.externalTab === active;
+      tab.setAttribute("aria-selected", String(selected2));
+      tab.tabIndex = selected2 ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !selected2;
+      if (selected2 && focus) tab.focus();
+    }
+    $("external-new").hidden = active !== "applications";
+  }
+  function openTab(name, focus = false) {
+    if (location.hash !== `#${name}`) location.hash = name;
+    selectTab(name, focus);
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => openTab(tab.dataset.externalTab);
+    tab.addEventListener("keydown", (event) => {
+      const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
+      if (next === null) return;
+      event.preventDefault();
+      openTab(tabs[next].dataset.externalTab, true);
+    });
+  }
+  window.addEventListener("hashchange", () => selectTab(location.hash.slice(1)));
+  selectTab(location.hash.slice(1));
   var scopeLabels = { "identity:read": "\u8BFB\u53D6\u8D26\u53F7\u8EAB\u4EFD", "sessions:read": "\u8BFB\u53D6\u5E94\u7528\u4F1A\u8BDD", "sessions:write": "\u521B\u5EFA\u4F1A\u8BDD\u4E0E\u53D1\u9001\u6D88\u606F", "runs:read": "\u8BFB\u53D6\u6267\u884C\u8FDB\u5EA6", "runs:cancel": "\u53D6\u6D88\u5E94\u7528\u4EFB\u52A1" };
   async function api(path, method = "GET", body) {
     const auth = window.ExoAuth;
@@ -23,6 +105,7 @@
   }
   function message(value) {
     $("external-message").textContent = value;
+    if ($("external-key-dialog").open) $("external-key-message").textContent = value;
   }
   function node(tag, text) {
     const el = document.createElement(tag);
@@ -44,18 +127,32 @@
     }
   }
   function clearSecret() {
-    input("external-issued-secret").value = "";
-    input("external-issued-client").value = "";
+    for (const id of ["external-issued-secret", "external-issued-client", "external-issued-name", "external-issued-endpoint", "external-issued-assistant"]) input(id).value = "";
+    $("external-issued-config").value = "";
+    $("external-key-message").textContent = "";
   }
   function showKey(issued) {
     if (!issued.client_secret) return;
     clearSecret();
-    input("external-issued-client").value = issued.application.client_id;
+    const app = issued.application;
+    const endpoint = input("external-endpoint").value;
+    const profile = profiles.find((p) => p.id === app.assistant_id);
+    input("external-issued-client").value = app.client_id;
     input("external-issued-secret").value = issued.client_secret;
+    input("external-issued-name").value = app.name;
+    input("external-issued-endpoint").value = endpoint;
+    input("external-issued-assistant").value = profile ? `${profile.display_name} (${profile.id})` : app.assistant_id;
+    const headers = { Authorization: `Bearer ${issued.client_secret}`, "Content-Type": "application/json", "X-Exoharness-Client-Id": app.client_id, "X-Exoharness-User-Id": "<user_id>" };
+    const configuration = Object.fromEntries(Object.entries(app).filter(([key]) => key !== "require_device_id"));
+    $("external-issued-config").value = JSON.stringify({ ...configuration, base_url: endpoint, client_secret: issued.client_secret, allow_backend_identity: app.allow_backend_identity ?? true, request_headers: headers }, null, 2);
     $("external-key-dialog").showModal();
   }
+  var readProfiles = () => api("/v1/agent-profiles");
   async function assistants() {
-    profiles = await api("/v1/agent-profiles");
+    applyProfiles(await readProfiles());
+  }
+  function applyProfiles(items) {
+    profiles = items;
     const select = $("external-assistant");
     const old = select.value;
     select.replaceChildren();
@@ -77,7 +174,6 @@
     input("external-access-ttl").value = String(app?.access_ttl_seconds || 300);
     input("external-grant-ttl").value = String(app?.grant_ttl_seconds || 2592e3);
     input("external-enabled").checked = app?.enabled ?? true;
-    requiredDevice = app?.require_device_id ?? false;
     const select = $("external-assistant");
     if (app) {
       if (![...select.options].some((o) => o.value === app.assistant_id)) {
@@ -153,12 +249,23 @@
         $("external-form-title").scrollIntoView({ block: "nearest" });
         input("external-name").focus();
       });
-      const view = node("button", "\u67E5\u770B Key");
+      const view = node("button", "\u67E5\u770B\u914D\u7F6E");
       view.className = "button secondary";
+      view.dataset.action = "view";
       view.onclick = () => void guarded(async () => {
-        if (!confirm("\u786E\u8BA4\u67E5\u770B\u6B64\u5E94\u7528\u7684 Key\uFF1F")) return;
+        if (!confirm("\u786E\u8BA4\u67E5\u770B\u6B64\u5E94\u7528\u7684\u8C03\u7528\u914D\u7F6E\u53CA Key\uFF1F")) return;
+        clearSecret();
+        profiles = await api("/v1/agent-profiles");
+        const before = await api("/v1/management/external-applications");
+        const current = before.applications.find((item) => item.client_id === app.client_id);
+        if (!current) throw Error("\u5E94\u7528\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5");
         const result = await api(`/v1/management/external-applications/${encodeURIComponent(app.client_id)}/key`, "POST", { confirm: true });
-        showKey({ application: app, client_secret: result.client_secret });
+        const after = await api("/v1/management/external-applications");
+        const verified = after.applications.find((item) => item.client_id === app.client_id);
+        if (result.client_id !== app.client_id || !verified || verified.revision !== current.revision) throw Error("\u5E94\u7528\u914D\u7F6E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u770B");
+        applications = after.applications;
+        render();
+        showKey({ application: verified, client_secret: result.client_secret });
       });
       const remove = node("button", "\u5220\u9664");
       remove.className = "button danger";
@@ -182,13 +289,23 @@
       list.append(row);
     }
   }
-  async function reload() {
-    const data = await api("/v1/management/external-applications");
-    applications = data.applications;
-    render();
+  async function reload(withProfiles = false) {
+    const list = $("external-list");
+    list.setAttribute("aria-busy", "true");
+    try {
+      const [data, items] = await Promise.all([
+        api("/v1/management/external-applications"),
+        withProfiles ? readProfiles() : void 0
+      ]);
+      if (items) applyProfiles(items);
+      applications = data.applications;
+      render();
+    } finally {
+      list.removeAttribute("aria-busy");
+    }
   }
   function form() {
-    return { client_id: input("external-client").value.trim(), name: input("external-name").value.trim(), assistant_id: $("external-assistant").value, redirect_uris: selected?.redirect_uris || [], scopes: [...document.querySelectorAll("#external-scopes input:checked")].map((c) => c.value), enabled: input("external-enabled").checked, require_device_id: requiredDevice || $("external-assistant").value === "carenest", allow_backend_identity: selected?.allow_backend_identity ?? true, access_ttl_seconds: Number(input("external-access-ttl").value), grant_ttl_seconds: Number(input("external-grant-ttl").value) };
+    return { client_id: input("external-client").value.trim(), name: input("external-name").value.trim(), assistant_id: $("external-assistant").value, redirect_uris: selected?.redirect_uris || [], scopes: [...document.querySelectorAll("#external-scopes input:checked")].map((c) => c.value), enabled: input("external-enabled").checked, allow_backend_identity: selected?.allow_backend_identity ?? true, access_ttl_seconds: Number(input("external-access-ttl").value), grant_ttl_seconds: Number(input("external-grant-ttl").value) };
   }
   for (const [scope, label] of Object.entries(scopeLabels)) {
     const wrapper = node("label", "");
@@ -218,8 +335,7 @@
     fill(null);
   });
   $("external-refresh").onclick = () => void guarded(async () => {
-    await assistants();
-    await reload();
+    await reload(true);
     if (selected) {
       const app = applications.find((a) => a.client_id === selected?.client_id);
       if (app) {
@@ -239,20 +355,49 @@
     await reload();
     await grants(issued.application);
   });
-  $("external-template").onclick = () => void guarded(async () => {
-    const response = await fetch("/assets/carenest-assistant.json");
-    if (!response.ok) throw Error("\u65E0\u6CD5\u8BFB\u53D6\u52A9\u7406\u6A21\u677F");
-    const template = await response.json();
-    const existing = await api("/v1/agent-profiles");
-    if (!existing.some((p) => p.id === template.id)) await api("/v1/agent-profiles", "POST", template);
-    await assistants();
-    const select = $("external-assistant");
-    select.value = template.id;
-    requiredDevice = true;
-    message(select.value === template.id ? "CareNest \u793A\u4F8B\u52A9\u7406\u5DF2\u51C6\u5907\u597D\uFF0C\u8BF7\u6309\u9700\u914D\u7F6E\u80FD\u529B\u3002" : "CareNest \u52A9\u7406\u5DF2\u5B58\u5728\uFF0C\u4F46\u5C1A\u672A\u542F\u7528\uFF0C\u8BF7\u5728\u667A\u80FD\u52A9\u7406\u9875\u9762\u914D\u7F6E\u3002");
-  });
-  $("external-copy").onclick = () => {
-    void navigator.clipboard.writeText(input("external-issued-secret").value).then(() => message("Key \u5DF2\u590D\u5236")).catch(() => message("\u8BF7\u624B\u52A8\u590D\u5236 Key"));
+  $("external-copy").onclick = async () => {
+    const key = input("external-issued-secret");
+    try {
+      await navigator.clipboard.writeText(key.value);
+      message("Key \u5DF2\u590D\u5236");
+    } catch {
+      key.focus();
+      key.select();
+      message("\u8BF7\u624B\u52A8\u590D\u5236 Key");
+    }
+  };
+  $("external-copy-config").onclick = async () => {
+    const config = $("external-issued-config");
+    try {
+      await navigator.clipboard.writeText(config.value);
+      message("\u8C03\u7528\u914D\u7F6E\u5DF2\u590D\u5236");
+    } catch {
+      config.focus();
+      config.select();
+      message("\u8BF7\u624B\u52A8\u590D\u5236\u8C03\u7528\u914D\u7F6E");
+    }
+  };
+  $("external-copy-endpoint").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(input("external-endpoint").value);
+      message("\u63A5\u53E3\u5730\u5740\u5DF2\u590D\u5236");
+    } catch {
+      input("external-endpoint").focus();
+      input("external-endpoint").select();
+      message("\u8BF7\u624B\u52A8\u590D\u5236\u63A5\u53E3\u5730\u5740");
+    }
+  };
+  for (const [name, value] of Object.entries(externalCallExamples(input("external-endpoint").value))) $(`external-example-${name}`).value = value;
+  for (const button of document.querySelectorAll("[data-copy-example]")) button.onclick = async () => {
+    const sample = $(button.dataset.copyExample);
+    try {
+      await navigator.clipboard.writeText(sample.value);
+      message("\u8C03\u7528\u793A\u4F8B\u5DF2\u590D\u5236");
+    } catch {
+      sample.focus();
+      sample.select();
+      message("\u8BF7\u624B\u52A8\u590D\u5236\u8C03\u7528\u793A\u4F8B");
+    }
   };
   $("external-key-close").onclick = () => {
     $("external-key-dialog").close();
@@ -261,8 +406,7 @@
   $("external-key-dialog").addEventListener("close", clearSecret);
   window.addEventListener("pagehide", clearSecret);
   void guarded(async () => {
-    await assistants();
-    await reload();
+    await reload(true);
     fill(null);
   });
 })();

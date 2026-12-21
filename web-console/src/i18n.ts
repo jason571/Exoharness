@@ -88,15 +88,20 @@ function translateTree(root: Node): void {
 
 const pending = new Set<Node>();
 let scheduled = false;
-const observer = new MutationObserver(records => {
+function collectChanges(records: MutationRecord[]): void {
   for (const record of records) {
     if (record.type === 'childList') for (const node of record.addedNodes) pending.add(node);
     else pending.add(record.target);
   }
+}
+const observer = new MutationObserver(records => {
+  collectChanges(records);
   if (!scheduled && pending.size) {
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
+      // Other promise continuations can update a form between delivery and this flush.
+      collectChanges(observer.takeRecords());
       observer.disconnect();
       for (const node of pending) if (node.isConnected) translateTree(node);
       pending.clear();

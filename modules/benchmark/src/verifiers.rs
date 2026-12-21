@@ -186,6 +186,23 @@ pub fn verify(task: &Value, outcome: &Value) -> Value {
                         .contains(t.as_str().unwrap_or("\0"))
                 })
             }),
+            "run_cost" => {
+                let usage = &outcome["usage"];
+                usage["unknown_model_calls"] == 0
+                    && usage["model_requests"].as_u64().is_some_and(|calls| {
+                        calls > 0 && calls <= check["max_requests"].as_u64().unwrap_or(0)
+                    })
+                    && outcome["tokens"].as_u64().is_some_and(|tokens| {
+                        tokens > 0
+                            && tokens <= check["max_tokens"].as_u64().unwrap_or(0)
+                            && usage["total_tokens"] == tokens
+                            && usage["input_tokens"]
+                                .as_u64()
+                                .zip(usage["output_tokens"].as_u64())
+                                .and_then(|(i, o)| i.checked_add(o))
+                                == Some(tokens)
+                    })
+            }
             "tool_count" => {
                 let key = if check["successful_only"] == true {
                     "successful_tool_names"
@@ -210,8 +227,25 @@ pub fn verify(task: &Value, outcome: &Value) -> Value {
                 .into_iter()
                 .flatten()
                 .any(|item| {
-                    item["extension"] == check["extension"]
+                    check.get("turn").is_none_or(|n| item["turn"] == *n)
+                        && item["extension"] == check["extension"]
                         && item["nonempty"] == true
+                        && check.get("same_audio_as_turn").is_none_or(|source| {
+                            let audio = &item["audio_match"];
+                            audio["matched"] == true
+                                && audio["source_turn"] == *source
+                                && outcome["artifacts"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|a| {
+                                        a["turn"] == *source
+                                            && a["audio"] == true
+                                            && a["nonempty"] == true
+                                            && a["sha256"].is_string()
+                                            && a["sha256"] == audio["source_sha256"]
+                                    })
+                        })
                         && (item["extension"] != ".html" || item["valid_html"] == true)
                         && (item["extension"] != ".zip"
                             || item["html_files"].as_u64().unwrap_or(0) > 0)
@@ -238,5 +272,5 @@ pub fn verify(task: &Value, outcome: &Value) -> Value {
         };
         checks.push(json!({"kind":check["kind"],"passed":ok}));
     }
-    json!({"delivered":outcome["state"]=="succeeded"&&outcome["artifact_errors"].as_array().is_none_or(Vec::is_empty)&&!checks.is_empty()&&checks.iter().all(|v|v["passed"]==true),"checks":checks})
+    json!({"delivered":outcome["state"]=="succeeded" && outcome["turn_states"].as_array().is_none_or(|states|states.iter().all(|s|s=="succeeded")) && outcome["artifact_errors"].as_array().is_none_or(Vec::is_empty)&&!checks.is_empty()&&checks.iter().all(|v|v["passed"]==true),"checks":checks})
 }

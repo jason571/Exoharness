@@ -445,3 +445,126 @@ async fn diagnostics_respect_enable_close_timeout_and_cancel_without_second_requ
     );
     assert!(f.server.count() <= 1);
 }
+
+#[tokio::test]
+async fn local_openai_speech_diagnostics_and_delivery_use_the_same_contract() {
+    let f = Fixture::new(
+        "tts",
+        speech::Reply::json(
+            r#"{"data":[{"type":"tts","id":"voice-model","private":"secret"},{"id":""}]}"#,
+        ),
+        RuntimePolicy::default(),
+    )
+    .await;
+    let base = format!("{}/v1", f.server.base);
+    let d = f
+        .runtime
+        .discover_local(&base, Some("local-key"), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        d["models"],
+        json!([{"model_type":"tts","id":"voice-model"}])
+    );
+    assert_eq!(d["voices"][0]["id"], "voice-model");
+    assert!(!d.to_string().contains("secret"));
+    let provider = json!({"name":"local","model_type":"tts","api":"openai_speech","base_url":base});
+    let mut model = json!({"name":"voice","model_id":"voice-model","display_name":"Voice","provider":"local","model_type":"tts","max_tokens":1,"enabled":false,"tts":{"speaker":"0","profile_id":"v","audio_format":"wav"}});
+    f.models
+        .save_configuration(provider.clone(), model.clone(), Some("local-key"), None)
+        .unwrap();
+    assert!(
+        f.runtime
+            .test("voice", CancellationToken::new())
+            .await
+            .is_err()
+    );
+    let mut wav=b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\x11\0".to_vec();
+    let reply = speech::Reply {
+        content_type: "audio/wav",
+        bytes: wav.clone(),
+        ..speech::Reply::json("")
+    };
+    *f.server.state.reply.lock().unwrap() = reply.clone();
+    f.runtime
+        .test_local("voice", CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(f.models.catalog()["default_models"]["tts"], "speech");
+    let old = f.models.revision();
+    f.models.set_default("voice", Some(old)).unwrap();
+    assert!(
+        f.runtime
+            .synthesize("voice", old, "hello", CancellationToken::new())
+            .await
+            .is_err()
+    );
+    let rev = f.models.revision();
+    let result = f
+        .runtime
+        .synthesize("voice", rev, "hello", CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.bytes, wav);
+    assert_eq!(result.extension, "wav");
+    {
+        let sent = f.server.state.received.lock().unwrap();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[3].0["authorization"], "Bearer local-key");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent[3].1).unwrap(),
+            json!({"input":"hello","voice":"0","model":"voice-model","response_format":"wav"})
+        );
+    }
+    wav.pop();
+    for bad in [
+        speech::Reply {
+            bytes: wav,
+            ..reply.clone()
+        },
+        speech::Reply {
+            content_type: "application/json",
+            ..reply.clone()
+        },
+    ] {
+        *f.server.state.reply.lock().unwrap() = bad;
+        assert!(
+            f.runtime
+                .test_local("voice", CancellationToken::new())
+                .await
+                .is_err()
+        );
+    }
+    model["tts"]["audio_format"] = json!("mp3");
+    model["enabled"] = json!(true);
+    f.models
+        .save_configuration(provider, model, None, None)
+        .unwrap();
+    *f.server.state.reply.lock().unwrap() = speech::Reply {
+        content_type: "audio/mpeg",
+        bytes: b"ID3".to_vec(),
+        ..reply
+    };
+    assert!(
+        f.runtime
+            .test_local("voice", CancellationToken::new())
+            .await
+            .is_err()
+    );
+    // MPEG-1 Layer III, 128 kbps at 44.1 kHz. Validate transport framing.
+    let mut frame = vec![0xff, 0xfb, 0x90, 0];
+    frame.resize(417, 0);
+    f.server.state.reply.lock().unwrap().bytes = frame;
+    let audio = f
+        .runtime
+        .synthesize(
+            "voice",
+            f.models.revision(),
+            "hello",
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audio.extension, "mp3");
+    assert_eq!(audio.bytes.len(), 417);
+}

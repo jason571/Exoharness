@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+getrandom.workspace = true
 exoharness-contracts.workspace = true
 exoharness-core.workspace = true
 exoharness-registry.workspace = true

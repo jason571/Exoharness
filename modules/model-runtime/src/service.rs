@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Commercial licensing: contact flyangqn@gmail.com.
 
+use crate::VisualInput;
 use crate::{
     CancellationToken, ChatRequest, Completion, ErrorKind, adapters,
     errors::{ModelError, Result},
@@ -11,6 +12,7 @@ use exoharness_configuration::{ModelBinding, Models};
 use exoharness_core::services::Service;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
+mod discovery;
 pub(crate) mod model_speech;
 mod speech;
 
@@ -34,8 +36,9 @@ impl Default for RuntimePolicy {
     }
 }
 pub struct ModelRuntime {
-    models: Arc<Models>,
-    client: reqwest::Client,
+    pub(crate) history: crate::history_provider::Providers,
+    pub(crate) models: Arc<Models>,
+    pub(crate) client: reqwest::Client,
     policy: RuntimePolicy,
     active: Arc<Semaphore>,
     admission: Arc<Semaphore>,
@@ -76,6 +79,7 @@ impl ModelRuntime {
         Ok(Self {
             models,
             client: transport::client()?,
+            history: Default::default(),
             active: Arc::new(Semaphore::new(policy.concurrency)),
             admission: Arc::new(Semaphore::new(policy.concurrency + policy.queued)),
             bindings: Arc::new(Semaphore::new(policy.concurrency)),
@@ -139,11 +143,24 @@ impl ModelRuntime {
             biased;
             _=cancel.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
             _=self.shutdown.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
-            result=tokio::time::timeout(self.policy.timeout,self.test_once(name))=>
+            result=tokio::time::timeout(self.policy.timeout,self.test_once(name,false))=>
                 result.unwrap_or_else(|_|Err(ModelError::new(ErrorKind::Timeout))),
         }
     }
-    async fn test_once(&self, name: &str) -> Result<crate::DiagnosticReport> {
+    /// Explicit local diagnostics may exercise a standby model without activating it for users.
+    pub async fn test_local(
+        &self,
+        name: &str,
+        cancel: CancellationToken,
+    ) -> Result<crate::DiagnosticReport> {
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
+            _=self.shutdown.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
+            result=tokio::time::timeout(self.policy.timeout,self.test_once(name,true))=>result.unwrap_or_else(|_|Err(ModelError::new(ErrorKind::Timeout))),
+        }
+    }
+    async fn test_once(&self, name: &str, local: bool) -> Result<crate::DiagnosticReport> {
         let _admission = self
             .admission
             .clone()
@@ -155,9 +172,10 @@ impl ModelRuntime {
             .acquire_owned()
             .await
             .map_err(|_| ModelError::new(ErrorKind::Busy))?;
-        let binding = self.bind(name).await?;
+        let binding = self.lookup(name, local).await?;
         crate::diagnostics::run(
             &self.client,
+            local,
             &binding,
             self.policy.request_bytes,
             self.policy.response_bytes,
@@ -170,7 +188,7 @@ impl ModelRuntime {
         request: ChatRequest,
         revision: Option<u64>,
     ) -> Result<Completion> {
-        self.once_with_sink(name, request, revision, None).await
+        self.once_with_sink(name, request, revision, None, None).await
     }
     async fn once_with_sink(
         &self,
@@ -178,6 +196,7 @@ impl ModelRuntime {
         request: ChatRequest,
         revision: Option<u64>,
         sink: Option<&mut dyn crate::TextSink>,
+        visual: Option<VisualInput>,
     ) -> Result<Completion> {
         validation::request(&request)?;
         // Bound before cloning/building protocol-specific messages.
@@ -203,7 +222,7 @@ impl ModelRuntime {
         if revision.is_some_and(|expected| binding.revision != expected) {
             return Err(ModelError::new(ErrorKind::Configuration));
         }
-        self.chat_with_sink(&binding, &request, sink)
+        self.chat_with_sink(&binding, &request, sink, visual)
             .await
             .map_err(|mut error| {
                 error.binding = Some(Box::new(serde_json::json!({"name":binding.model["name"],
@@ -213,6 +232,9 @@ impl ModelRuntime {
             })
     }
     async fn bind(&self, name: &str) -> Result<ModelBinding> {
+        self.lookup(name, false).await
+    }
+    async fn lookup(&self, name: &str, local_test: bool) -> Result<ModelBinding> {
         let binding_permit = self
             .bindings
             .clone()
@@ -223,7 +245,11 @@ impl ModelRuntime {
         let name = name.to_owned();
         tokio::task::spawn_blocking(move || {
             let _permit = binding_permit;
-            models.bind_enabled(&name)
+            if local_test {
+                models.bind_local_diagnostic(&name)
+            } else {
+                models.bind_enabled(&name)
+            }
         })
         .await
         .map_err(|_| ModelError::new(ErrorKind::Configuration))?
@@ -234,6 +260,7 @@ impl ModelRuntime {
         binding: &ModelBinding,
         request: &ChatRequest,
         sink: Option<&mut dyn crate::TextSink>,
+        visual: Option<VisualInput>,
     ) -> Result<Completion> {
         if binding.model["max_tokens"]
             .as_u64()
@@ -247,6 +274,9 @@ impl ModelRuntime {
             if binding.provider["api"] == "openai_compatible" {
                 wire.body["stream_options"] = serde_json::json!({"include_usage":true});
             }
+        }
+        if let Some(visual) = visual {
+            visual.apply(binding, request, &mut wire)?;
         }
         if serde_json::to_vec(&wire.body)
             .map_err(|_| ModelError::new(ErrorKind::InvalidRequest))?
@@ -281,10 +311,22 @@ impl ModelRuntime {
         cancel: CancellationToken,
         sink: &mut dyn crate::TextSink,
     ) -> Result<Completion> {
+        self.stream_with_visuals(name, revision, request, cancel, sink, None).await
+    }
+
+    pub async fn stream_with_visuals(
+        &self,
+        name: &str,
+        revision: u64,
+        request: ChatRequest,
+        cancel: CancellationToken,
+        sink: &mut dyn crate::TextSink,
+        visual: Option<VisualInput>,
+    ) -> Result<Completion> {
         tokio::select! {biased;
             _=cancel.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
             _=self.shutdown.cancelled()=>Err(ModelError::new(ErrorKind::Cancelled)),
-            result=tokio::time::timeout(self.policy.timeout,self.once_with_sink(name,request,Some(revision),Some(sink)))=>result.unwrap_or_else(|_|Err(ModelError::new(ErrorKind::Timeout))),
+            result=tokio::time::timeout(self.policy.timeout,self.once_with_sink(name,request,Some(revision),Some(sink),visual))=>result.unwrap_or_else(|_|Err(ModelError::new(ErrorKind::Timeout))),
         }
     }
 }

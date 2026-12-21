@@ -55,6 +55,7 @@ impl Suite {
             BTreeMap::<String, BTreeSet<String>>::new(),
             BTreeMap::<String, BTreeMap<String, Vec<BTreeSet<String>>>>::new(),
         );
+        let mut partitions = BTreeMap::new();
         for task in tasks {
             let id = text(&task["id"])?;
             let group = text(&task["group"])?;
@@ -66,6 +67,14 @@ impl Suite {
                     && ["train", "validation", "test", "regression"].contains(&split),
                 "Invalid task identity/split",
             )?;
+            // Curators may group paraphrases and derivatives by their original source.
+            if let Some(family) = task.get("source_family") {
+                let id = text(family)?;
+                ensure(
+                    identifier(id) && partitions.insert(id, split).is_none_or(|old| old == split),
+                    "A source family cannot cross evaluation partitions",
+                )?;
+            }
             let turns = list(&task["turns"])?;
             ensure(
                 !turns.is_empty() && turns.len() <= 8,
@@ -111,6 +120,17 @@ impl Suite {
                             .contains(&text(&e["state"])?),
                     "Invalid reviewed training evidence",
                 )?;
+                ensure(
+                    !list(&e["failure_classes"])?
+                        .iter()
+                        .any(|c| c == "unknown_submission")
+                        && (e["verified_delivery"] != true
+                            || (e["state"] == "succeeded"
+                                && !list(&e["failure_classes"])?
+                                    .iter()
+                                    .any(|c| c == "capability_denied" || c == "delivery_invalid"))),
+                    "Unresolved or contradictory reviewed evidence",
+                )?;
                 for c in list(&e["failure_classes"])? {
                     ensure(
                         [
@@ -152,6 +172,12 @@ impl Suite {
             ensure(!checks.is_empty(), "Delivery checks are required")?;
             for c in checks {
                 validate_check(c)?;
+                if let Some(turn) = c.get("turn") {
+                    ensure(
+                        (1..=turns.len() as u64).contains(&number(turn)?),
+                        "Invalid check turn",
+                    )?;
+                }
             }
             groups.entry(group.into()).or_default().insert(split.into());
             if let Some(ruleids) = task.get("rule_ids") {
@@ -176,7 +202,11 @@ impl Suite {
         }
         for splits in groups.values() {
             ensure(
-                splits.contains("train") && splits.contains("test"),
+                (splits.contains("train") && splits.contains("test"))
+                    || (splits.contains("regression")
+                        && splits
+                            .iter()
+                            .all(|s| matches!(s.as_str(), "train" | "regression"))),
                 "Each group needs separate train/test tasks",
             )?;
         }
@@ -234,6 +264,13 @@ fn validate_check(c: &Value) -> Result<()> {
             fields(c, &["kind", "values"], true)?;
             strings(&c["values"], true)?;
         }
+        "run_cost" => {
+            fields(c, &["kind", "max_tokens", "max_requests"], true)?;
+            ensure(
+                number(&c["max_tokens"])? > 0 && number(&c["max_requests"])? > 0,
+                "Invalid execution cost limits",
+            )?;
+        }
         "tool_count" => {
             fields(
                 c,
@@ -253,6 +290,8 @@ fn validate_check(c: &Value) -> Result<()> {
                 &[
                     "kind",
                     "extension",
+                    "turn",
+                    "same_audio_as_turn",
                     "min_duration",
                     "max_duration",
                     "slides",
@@ -266,6 +305,14 @@ fn validate_check(c: &Value) -> Result<()> {
                     .contains(&text(&c["extension"])?),
                 "Unsupported artifact type",
             )?;
+            if let Some(source) = c.get("same_audio_as_turn") {
+                ensure(
+                    c["extension"] == ".mp4"
+                        && c["audio"] == true
+                        && (1..number(&c["turn"])?).contains(&number(source)?),
+                    "Audio source must precede the video",
+                )?;
+            }
             for key in ["min_duration", "max_duration"] {
                 if let Some(v) = c.get(key) {
                     ensure(

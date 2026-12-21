@@ -93,3 +93,78 @@
 .user-share-targets{display:grid;gap:7px;max-height:230px;overflow:auto}
 .user-share-target{display:flex;align-items:center;gap:8px;cursor:pointer}
 @media(max-width:600px){.user-capability-policy-grid{grid-template-columns:minmax(62px,1fr) repeat(2,minmax(82px,1fr));gap:6px;font-size:11px}}
+
+/* Assistant editor uses the active console palette in both themes. */
+.agents-page .agent-settings-page .model-page-heading h1{font-size:clamp(26px,2.5vw,38px);line-height:1.2;overflow-wrap:anywhere}
+.agents-page .model-page-heading .phase-card{min-width:0;overflow-wrap:anywhere}
+.agents-page .agent-management-grid{grid-template-columns:minmax(250px,28%) minmax(0,1fr)}
+.agents-page :is(.agent-profile-list-panel,.agent-profile-list,.agent-list-heading,.agent-settings-page .panel-header>div,.agent-identity-fields label,.agent-identity-fields .form-row){min-width:0}
+.agents-page .agent-profile-list-panel{top:92px}
+.agents-page .management-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface-soft);border:1px solid var(--line);padding:4px;border-radius:12px;gap:4px}
+.agents-page .management-tabs button{font:inherit;font-size:14px;line-height:1.35;color:var(--muted);padding:10px 6px;min-width:0;min-height:42px;border:1px solid transparent;border-radius:9px;overflow-wrap:anywhere}
+.agents-page .management-tabs button:hover{color:var(--text)}
+.agents-page .management-tabs button[aria-selected=true]{color:var(--green);background:var(--surface);border-color:var(--line-strong);font-weight:650;box-shadow:0 1px 4px #0000000a}
+.agents-page .agent-profile-editor .button,.agents-page .agent-profile-list-panel .button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;height:auto;padding:9px 14px;font-size:14px;line-height:1.35;letter-spacing:normal;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+.agents-page .agent-profile-editor button:disabled{cursor:default}
+.agents-page .agent-avatar-editor{width:100%;align-items:center;gap:8px}
+.agents-page .agent-avatar-editor .button{width:100%;font-size:13px}
+.agents-page .agent-avatar-editor small{font-size:12px;line-height:1.6}
+.agents-page #agent-avatar-file[hidden]{display:none}
+.agents-page #choose-agent-avatar{color:var(--green);border-color:color-mix(in srgb,var(--green) 36%,transparent);background:color-mix(in srgb,var(--green) 9%,transparent);font-weight:600}
+.agents-page :is(.agent-avatar-preview,.agent-list-avatar){background:var(--surface-soft);color:var(--green);border:1px solid var(--line);box-shadow:none}
+.agents-page .agent-avatar-preview{margin:0 auto 6px;border-radius:28px}
+.agents-page .agent-identity-fields .form-row{align-items:start}
+.agents-page .agent-profile-editor .stack-form label{font-size:13px;letter-spacing:normal}
+.agents-page .agent-profile-editor .stack-form :is(input,textarea,select):not([type=checkbox]){font-size:14px;min-width:0}
+.agents-page #agent-form-title,.agents-page .agent-profile-item,.agents-page .agent-list-heading strong{overflow-wrap:anywhere;min-width:0}
+.agents-page .agent-profile-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}
+.agents-page .agent-profile-actions .button{font-size:13px;padding:8px}
+.agents-page .agent-profile-actions [data-action=delete]{color:var(--red)}
+.agents-page .agent-profile-item.selected{box-shadow:inset 3px 0 var(--green)}
+.agents-page :is(.agent-tab-status,.agent-policy-warning,.agent-capability-help){color:var(--muted)}
+.agents-page .agent-save-bar{background:var(--surface);border:1px solid var(--line);padding:12px;flex-wrap:wrap}
+.agents-page #save-agent-profile{min-width:128px}
+.agents-page .agent-profile-controls .confirmation,.agents-page .stack-form label.agent-selection-only,.agents-page .stack-form label.confirmation{display:flex;align-items:center;gap:8px;color:var(--text);line-height:1.45}
+.agents-page .agent-profile-editor input[type=checkbox]{width:16px;height:16px;flex-shrink:0;margin:0;accent-color:var(--green)}
+.agents-page .agent-access-heading{flex-wrap:wrap}
+.agents-page .agent-access-heading select{max-width:100%}
+.agents-page .agent-readiness{color:var(--amber)}
+.agents-page :is(button,select):focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.agents-page #agent-avatar-picker{width:min(540px,94vw);max-height:90dvh;overflow:auto;box-sizing:border-box;padding:clamp(14px,3vw,24px);border:1px solid var(--line);border-radius:20px;color:var(--text);background:var(--surface);box-shadow:0 18px 72px #0003}
+#agent-avatar-picker::backdrop{background:rgba(5,20,17,.54);backdrop-filter:blur(3px)}
+.avatar-picker-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.avatar-picker-header h2{margin:0;font-size:20px}
+#agent-avatar-close{display:grid;place-items:center;width:36px;height:36px;min-height:36px;padding:0;font-size:24px;line-height:1}
+#agent-avatar-picker .panel-copy{margin:4px 0 18px}
+.avatar-picker-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(8px,2vw,14px)}
+.avatar-picker-choice{padding:0;aspect-ratio:1;border:0;border-radius:24%;background-color:var(--surface-soft);background-image:url("/assets/agent-avatars-v1.jpg");background-size:500% 400%;background-repeat:no-repeat;cursor:pointer;box-shadow:inset 0 0 0 1px #0001}
+.avatar-picker-choice:hover{outline:2px solid var(--green);outline-offset:2px}
+#agent-avatar-message{font-size:13px;color:var(--muted);margin:12px 0 0}
+#agent-avatar-message:empty{display:none}
+@media(max-width:1050px){
+  .agents-page .agent-management-grid{grid-template-columns:minmax(0,1fr)}
+  .agents-page :is(.agent-profile-list-panel,.agent-profile-editor){grid-column:1;grid-row:auto;position:static;max-height:none}
+  .agents-page .agent-profile-list-panel{order:-1}
+  .agents-page .agent-profile-list{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));max-height:215px}
+}
+@media(max-width:680px){
+  .agents-page .management-tabs button{font-size:13px;padding:8px 2px}
+  .agents-page .agent-identity-row{grid-template-columns:minmax(0,1fr);gap:16px}
+  .agents-page .agent-avatar-editor{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;gap:6px 14px}
+  .agents-page .agent-avatar-preview{grid-row:1/4;width:88px;height:88px;border-radius:22px}
+  .agents-page .agent-avatar-editor small{grid-column:1/-1;text-align:left}
+  .agents-page .agent-save-bar{gap:8px}
+  .agents-page #save-agent-profile{width:100%}
+  .agents-page .agent-avatar-editor .button{min-height:36px;padding:7px 10px}
+  .agents-page .agent-scope-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+.user-assistant-choices{min-width:0;margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:12px}
+.user-assistant-choices legend{padding:0 6px;font-size:14px;font-weight:600}
+.user-role-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
+.user-role-items label{padding:8px 10px;border:1px solid var(--line);border-radius:9px;min-width:0}
+.user-role-items span{overflow-wrap:anywhere}
+.user-role-items small{margin-left:auto;color:var(--muted);white-space:nowrap}
+.user-role-items label:has(input:checked){background:rgba(85,168,143,.1);border-color:rgba(72,165,136,.6)}
+.user-role-items label:has(input:disabled){cursor:default}
+.user-role-items input{flex-shrink:0}

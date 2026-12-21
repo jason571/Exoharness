@@ -6,6 +6,50 @@
 //! External MCP metadata cannot opt into this recovery boundary.
 use serde_json::{Value, json};
 
+pub(super) fn independent_pending(
+    entries: &[exoharness_core::context::JournalEntry],
+    call: &exoharness_contracts::model::ToolCall,
+) -> bool {
+    use exoharness_core::context::JournalEntry;
+    // Fresh, distinct inline source explicitly selects a separate task. A
+    // repeated renderer or saved-workspace execution must instead replan from
+    // its completed receipt. Only native, host-attested completion qualifies.
+    if call.name != "sandbox_run" || call.arguments.get("workspace_id").is_some() {
+        return false;
+    }
+    let Some(files) = call.arguments["files"]
+        .as_object()
+        .filter(|f| !f.is_empty())
+    else {
+        return false;
+    };
+    let Some(view) = exoharness_agent::workflow_view(entries).filter(|v| !v.required) else {
+        return false;
+    };
+    let Some(summary) = entries.iter().find_map(|entry| match entry {
+        JournalEntry::Checkpoint {
+            invocation_id,
+            summary,
+            ..
+        } if invocation_id == &view.invocation => Some(summary),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if summary["_host_publication_complete"] != true
+        || summary["_host_execution"] != true
+        || summary["artifacts"].as_array().is_none_or(Vec::is_empty)
+    {
+        return false;
+    }
+    entries.iter().any(|entry| {
+        matches!(entry,
+        JournalEntry::ToolExchange { invocation_id, tool, arguments, .. }
+        if invocation_id == &view.invocation && matches!(tool.as_str(), "sandbox_run" | "workspace_publish")
+            && arguments["files"].as_object() != Some(files))
+    })
+}
+
 pub(super) fn project(summary: &mut Value, receipt: &Value) {
     let pending = receipt["_host_publication_pending"] == true;
     let complete = receipt["_host_publication_complete"] == true;
@@ -24,6 +68,10 @@ pub(super) fn project(summary: &mut Value, receipt: &Value) {
     if complete && receipt["artifacts"].as_array().is_none_or(Vec::is_empty) {
         return;
     }
+    let partial = pending
+        && receipt["_host_missing_outputs"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty());
     // Workspace scope keeps independent outputs from closing each other's
     // obligations. Full source/results stay in the execution journal.
     summary["_host_workflow"] = json!({
@@ -37,7 +85,7 @@ pub(super) fn project(summary: &mut Value, receipt: &Value) {
             "required_arguments":{"workspace_id":id,"expected_revision":revision},
             "checkpoint":{"workspace_id":id,"revision":revision}
         },
-        "tools":if pending {vec!["workspace_publish", "workspace_read"]} else {vec![]},
+        "tools":if partial {vec!["workspace_read","workspace_edit","workspace_publish"]} else if pending {vec!["workspace_publish", "workspace_read"]} else {vec![]},
         "provider_tools":[]
     });
     summary["_publication_recovery_only"] = json!(pending);

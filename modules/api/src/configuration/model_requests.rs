@@ -58,7 +58,18 @@ pub(super) struct Action {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Discovery {
+    pub base_url: String,
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub voices: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Test {
+    #[serde(default)]
+    pub local: bool,
     pub confirm: bool,
     #[serde(default)]
     pub actor: Option<String>,

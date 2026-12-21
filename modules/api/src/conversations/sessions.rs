@@ -73,15 +73,12 @@ pub(super) async fn create(
         && let Some(identity) = state.identity
     {
         let owner = principal.id.clone();
-        if let Some(id) =
-            crate::identity::work(identity, move |store| store.user_agent_profile_id(&owner))
-                .await?
-        {
-            let assigned = state.assistants.public_profile(&id);
-            if !assigned.is_null() {
-                profile = assigned;
-            }
-        }
+        let assistants = state.assistants.clone();
+        profile = crate::identity::work(identity, move |store| {
+            crate::identity::choices::for_user(store, &assistants, &owner)
+        })
+        .await?
+        .current;
     }
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| {

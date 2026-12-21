@@ -9,6 +9,8 @@ const profile={id:'fixture',revision:1,display_name:'Fixture',avatar_text:'F',di
 const session={id:'notice-session',title:'Notice fixture',pinned:false,created_at:1,updated_at:1,turn_count:1,latest_run_status:'running',latest_run_id:'notice-run',managed_coding:false,agent_profile:profile};
 let code='task_processing_limited';
 let persisted=false;
+let cancelled=false;
+const kept={id:'kept',kind:'file',filename:'kept-output.txt',content_type:'text/plain',download_url:'/files/kept-output.txt',size_bytes:9};
 const partial={answer:'39÷3=13，13×24=312。配音已保留，动画暂时不可用。',partial_result:true,model:{name:'Fixture',provider:'fixture',model_id:'fixture'},usage:{total_tokens:88},warnings:[],artifacts:[],tool_calls:[]};
 const timers=new Set();
 const server=createServer(async(req,res)=>{
@@ -30,12 +32,13 @@ const server=createServer(async(req,res)=>{
       send({type:'upstream_error',message:'Traceback: private MCP 503'});
       send({type:'tool_progress',tool_call_id:'fixture-call',progress:4,total:8,message:'RuntimeError: private'});
       const timer=setTimeout(()=>{
-        send({type:'failed',message:'当前步骤在执行前被拒绝；请查看追踪',public_notice:{code,message:'private diagnostic'},artifacts:[],response:partial});
+        if(cancelled)send({type:'cancelled',status:'cancelled',message:'Stopped',artifacts:[kept]});
+        else send({type:'failed',message:'当前步骤在执行前被拒绝；请查看追踪',public_notice:{code,message:'private diagnostic'},artifacts:[],response:partial});
         res.end();timers.delete(timer);
       },1000);
       timers.add(timer);res.on('close',()=>{clearTimeout(timer);timers.delete(timer);});return;
     }
-    const turn={id:'turn',ordinal:1,prompt:'Create something',attachments:[],answer:persisted?partial.answer:null,response:persisted?partial:null,run_id:'notice-run',run_status:persisted?'failed':'running',created_at:1,updated_at:1};
+    const turn={id:'turn',ordinal:1,prompt:'Create something',attachments:[],answer:persisted&&!cancelled?partial.answer:null,response:persisted?(cancelled?{...partial,answer:'',artifacts:[kept]}:partial):null,run_id:'notice-run',run_status:persisted?(cancelled?'cancelled':'failed'):'running',created_at:1,updated_at:1};
     const routes={'/v1/agent-profile':profile,'/v1/sessions':[session],'/v1/sessions/notice-session':{...session,turns:[turn],notices:[],history_page:{has_more:false}},'/v1/chat/configuration':{model_display_name:'Fixture'},'/v1/speech-input/configuration':{available:false}};
     res.setHeader('content-type','application/json');res.end(JSON.stringify(routes[path]??{}));
   } catch {res.writeHead(404).end();}
@@ -61,6 +64,17 @@ try {
       assert.ok(await chrome.evaluate('document.body.innerText.includes("13×24=312")'));
     }
   }
+  cancelled=true;persisted=false;
+  await chrome.send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/chat?session=notice-session&case=cancelled`});
+  await until(()=>chrome.evaluate('document.querySelectorAll(".chat-file-artifact").length===1'),'streamed cancellation keeps published files');
+  await chrome.evaluate('document.querySelector(".chat-saved-outputs").open=true');
+  assert.ok(await chrome.evaluate('document.body.innerText.includes("kept-output.txt")'));
+  assert.equal(await chrome.evaluate('document.querySelectorAll(".chat-file-artifact").length'),1);
+  persisted=true;
+  const cancelledBefore=await chrome.evaluate('performance.timeOrigin');
+  await chrome.send('Page.reload');
+  await until(()=>chrome.evaluate(`performance.timeOrigin!==${cancelledBefore} && document.readyState==='complete' && document.querySelectorAll(".chat-file-artifact").length===1`),'cancelled history keeps published files');
+  assert.equal(await chrome.evaluate('document.querySelectorAll(".chat-file-artifact").length'),1);
   assert.deepEqual(chrome.errors,[]);
-  console.log('PASS partial answer streaming, retained failed status, refresh, no duplicate cards or raw diagnostics, Chinese/English and desktop/mobile; no model or MCP calls.');
+  console.log('PASS partial answer and cancelled saved files, terminal status, refresh, no duplicate cards or raw diagnostics, Chinese/English and desktop/mobile; no model or MCP calls.');
 } finally {await chrome?.close();for(const timer of timers)clearTimeout(timer);server.closeAllConnections();await new Promise(done=>server.close(done));}

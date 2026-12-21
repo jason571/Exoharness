@@ -32,6 +32,15 @@ pub(super) async fn invoke(
     key: &str,
     call: &ToolCall,
 ) -> Result<Receipt, StopReason> {
+    invoke_with_progress(driver, key, call, None).await
+}
+
+pub(super) async fn invoke_with_progress(
+    driver: &mut TextDriver,
+    key: &str,
+    call: &ToolCall,
+    progress: Option<tokio::sync::watch::Sender<Option<exoharness_mcp::Progress>>>,
+) -> Result<Receipt, StopReason> {
     let tools = driver
         .state
         .tools
@@ -55,8 +64,13 @@ pub(super) async fn invoke(
         .await
         .map_err(|_| StopReason::PersistenceFailed)?
         .snapshot;
+    let identity = driver.state.identity.clone();
+    let owner = driver.owner.clone();
     let live = tokio::task::spawn_blocking(move || {
         assistants.refresh().ok()?;
+        if !crate::chat::run_admission::permitted(identity.as_deref(), &assistants, &owner, &frozen) {
+            return None;
+        }
         assistants.detail(&frozen.assistant_id).filter(|p| {
             p["enabled"] == true && p["active_revision"].as_u64() == Some(frozen.assistant_revision)
         })
@@ -153,6 +167,7 @@ pub(super) async fn invoke(
                 changed=rx.changed(),if progress_open=>{
                     if changed.is_ok() {
                         let update=rx.borrow_and_update().clone();
+                        if let Some(progress) = &progress { progress.send_replace(update.clone()); }
                         if let Some(update)=update
                             && let Err(error)=event(driver,json!({"type":"tool_progress","tool_call_id":id,"progress":update.progress,"total":update.total,"message":update.message})).await {
                                 // Cancellation may commit between receipt of progress
@@ -252,7 +267,7 @@ pub(super) async fn invoke(
     {
         value["_host_sandbox_failure"] = json!(1);
         value["recovery"] = json!(
-            "The OCI process failed and cleanup is confirmed. Inspect its stderr and saved workspace revision, correct the failed code or missing input, and continue only the unfinished step. A revision increment from a failed execution does not change the source: save corrected code or missing input with an authorized workspace edit before rerunning. Read focused source context before making a patch; never guess an old hunk. Never repeat successful generation or completed code, enable sandbox networking, execute on the host, install packages, or replay unknown calls. The sandbox has no network: import an owned artifact with workspace_import and read the returned relative file path instead of fetching a URL. Use the actual artifact_id from _host_saved_artifacts or _host_delivered_artifacts, never a remote job ID. A result query may still return only a URL: discover an authorized service that consumes that existing URL instead of attempting network access in sandbox code; do not regenerate it. Remaining batch calls have not run. Publish the completed final files after correction; if recovery is unavailable, explain the actual limitation and preserve the completed results in the user's language."
+            "The OCI process failed and cleanup is confirmed. Inspect its stderr and saved workspace revision, correct the failed code or missing input, and continue only the unfinished step. A revision increment from a failed execution does not change the source: for missing keys verify data coverage and handle gaps without inventing values. Call workspace_edit with workspace_id, expected_revision and corrected files. Run sandbox_run using the returned revision, omitting files and skill_id. Never mix inline files with workspace_id in sandbox_run. Read focused source context before making a patch; never guess an old hunk. Never repeat successful generation or completed code, enable sandbox networking, execute on the host, install packages, or replay unknown calls. The sandbox has no network: import an owned artifact with workspace_import and read the returned relative file path instead of fetching a URL. Use the actual artifact_id from _host_saved_artifacts or _host_delivered_artifacts, never a remote job ID. A result query may still return only a URL: discover an authorized service that consumes that existing URL instead of attempting network access in sandbox code; do not regenerate it. Remaining batch calls have not run. Publish the completed final files after correction; if recovery is unavailable, explain the actual limitation and preserve the completed results in the user's language."
         );
     }
     let (owner, session, run, resolve_id, result) = (

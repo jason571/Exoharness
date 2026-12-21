@@ -512,3 +512,157 @@ async fn registered_email_is_explicit_without_sending_mail_or_changing_the_accou
     assert_eq!(fresh.body["resend_after"], 60);
     assert_eq!(f.mailer.delivered.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn assistant_choices_are_scoped_persistent_and_revocable() {
+    let f = fixture().await;
+    let (id, cookie, csrf) = register(&f).await;
+    let (admin, token) = admin_login(&f).await;
+    let path = format!("/v1/management/users/{id}/capability-policy");
+    let endpoint = "/v1/account/assistants";
+    let policy = json!(exoharness_identity::UserCapabilityPolicy::default());
+    let get = || {
+        request(
+            &f.portal,
+            9798,
+            "GET",
+            endpoint,
+            Value::Null,
+            Some(&cookie),
+            None,
+        )
+    };
+    let grant = |body| {
+        request(
+            &f.admin,
+            9797,
+            "PUT",
+            &path,
+            body,
+            Some(&admin),
+            Some(&token),
+        )
+    };
+    let choose = |role: &str| {
+        request(
+            &f.portal,
+            9798,
+            "PUT",
+            endpoint,
+            json!({"agent_profile_id":role}),
+            Some(&cookie),
+            Some(&csrf),
+        )
+    };
+    assert_eq!(get().await.body["assistants"].as_array().unwrap().len(), 1);
+    assert_eq!(choose("coder").await.status, StatusCode::FORBIDDEN);
+    for bad in ["private", "inactive", "absent"] {
+        assert_eq!(
+            grant(json!({"policy":policy,"selectable_assistant_ids":["coder",bad]}))
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(choose("coder").await.status, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(
+        grant(json!({"policy":policy,"selectable_assistant_ids":["coder","coder"]}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let answer = get().await.body;
+    assert_eq!(
+        answer["assistants"],
+        json!([{"id":"xiaolan","display_name":"xiaolan"},{"id":"coder","display_name":"coder"}])
+    );
+    assert_eq!(
+        request(
+            &f.portal,
+            9798,
+            "PUT",
+            endpoint,
+            json!({"agent_profile_id":"coder"}),
+            Some(&cookie),
+            None
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(
+            &f.portal,
+            9798,
+            "PUT",
+            endpoint,
+            json!({"agent_profile_id":"coder","user_id":"other"}),
+            Some(&cookie),
+            Some(&csrf)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(choose("coder").await.status, StatusCode::OK);
+    assert_eq!(choose("private").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(grant(json!({"policy":policy})).await.status, StatusCode::OK);
+    assert_eq!(get().await.body["current_id"], "coder");
+    let detail = request(
+        &f.admin,
+        9797,
+        "GET",
+        &format!("/v1/management/users/{id}"),
+        Value::Null,
+        Some(&admin),
+        None,
+    )
+    .await
+    .body;
+    assert_eq!(detail["assistant_profile_id"], "xiaolan");
+    assert_eq!(detail["selectable_assistant_ids"], json!(["coder"]));
+    let mut state = f.admin_state.clone();
+    state.port = 9798;
+    state.surface = exoharness_api::Surface::Portal;
+    let sessions = exoharness_api::conversation_router(state, f.assistants.clone());
+    let create = || {
+        request(
+            &sessions,
+            9798,
+            "POST",
+            "/v1/sessions",
+            json!({}),
+            Some(&cookie),
+            Some(&csrf),
+        )
+    };
+    let old = create().await.body;
+    assert_eq!(old["agent_profile"]["id"], "coder");
+    assert_eq!(choose("xiaolan").await.status, StatusCode::OK);
+    assert_eq!(create().await.body["agent_profile"]["id"], "xiaolan");
+    assert_eq!(choose("coder").await.status, StatusCode::OK);
+    assert_eq!(
+        grant(json!({"policy":policy,"selectable_assistant_ids":[]}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(choose("coder").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(get().await.body["current_id"], "xiaolan");
+    assert_eq!(create().await.body["agent_profile"]["id"], "xiaolan");
+    let old_path = format!("/v1/sessions/{}", old["id"].as_str().unwrap());
+    assert_eq!(
+        request(
+            &sessions,
+            9798,
+            "GET",
+            &old_path,
+            Value::Null,
+            Some(&cookie),
+            None
+        )
+        .await
+        .body["agent_profile"]["id"],
+        "coder"
+    );
+}

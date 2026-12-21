@@ -51,6 +51,10 @@ impl Policy {
                 "repeats",
                 "interval_seconds",
                 "min_savings",
+                "cost_tolerance",
+                "auto_rollback",
+                "pilot_samples",
+                "pilot_user_ids",
                 "max_tokens_per_delivery",
                 "max_rule_characters",
                 "publish",
@@ -126,6 +130,33 @@ impl Policy {
             number(&value["max_tokens"])? >= number(&value["run_reservation"])?,
             "Budget cannot admit one reserved Run",
         )?;
+        if let Some(tolerance) = value.get("cost_tolerance") {
+            ensure(
+                tolerance.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
+                "Invalid cost tolerance",
+            )?;
+        }
+        if let Some(rollback) = value.get("auto_rollback") {
+            ensure(
+                rollback.is_boolean() && (rollback != true || value["auto_suspend"] == true),
+                "Rollback requires scoped suspension",
+            )?;
+        }
+        if value.get("pilot_samples").is_some() || value.get("pilot_user_ids").is_some() {
+            let owners = list(&value["pilot_user_ids"])?;
+            ensure(
+                (2..=1000).contains(&number(&value["pilot_samples"])?)
+                    && (1..=100).contains(&owners.len())
+                    && owners.iter().all(|u| {
+                        u.as_str().is_some_and(|s| {
+                            s.starts_with("exo_eval_")
+                                && s.len() <= 128
+                                && (scope["kind"] != "user" || scope["user_id"] == s)
+                        })
+                    }),
+                "Pilot requires isolated evaluation users and a bounded sample target",
+            )?;
+        }
         for k in ["min_savings", "monitor_failure_rate"] {
             ensure(
                 value[k].as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
@@ -142,7 +173,10 @@ impl Policy {
         for owner in owners {
             let s = text(owner)?;
             ensure(
-                !s.is_empty() && known.insert(s.to_string()),
+                !s.is_empty()
+                    && s.len() <= 128
+                    && known.insert(s.to_string())
+                    && (scope["kind"] != "user" || scope["user_id"] == s),
                 "Invalid monitoring owner",
             )?;
         }

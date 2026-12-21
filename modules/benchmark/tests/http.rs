@@ -328,3 +328,86 @@ async fn owned_live_adapter_probe() {
     .unwrap();
     evidence::write(&root.join("probe-report.json"), &outcome).unwrap();
 }
+
+#[tokio::test]
+async fn conversation_resume_accounts_for_eight_turns_once() {
+    let f = support::Fixture::start(100, json!({})).await;
+    let temp = tempfile::tempdir().unwrap();
+    let auth = temp.path().join("auth.json");
+    f.auth(&auth);
+    let port = Harness::new(&auth, 1000, 30).unwrap();
+    let fp = port.fingerprint().await.unwrap();
+    let suite = exoharness_benchmark::scenarios::suite("conversation", None).unwrap();
+    let prompts: Vec<String> =
+        serde_json::from_value(suite.value()["tasks"][2]["turns"].clone()).unwrap();
+    let directory = temp.path().join("case");
+    let first = port.execute(&directory, &prompts, &fp, &[]).await.unwrap();
+    assert_eq!(first["tokens"], 800);
+    assert_eq!(first["turn_usage"].as_array().unwrap().len(), 8);
+    assert_eq!(first["turn_usage"][7]["total_tokens"], 100);
+    let resumed = port.execute(&directory, &prompts, &fp, &[]).await.unwrap();
+    assert_eq!(resumed, first);
+    assert_eq!(f.state.lock().unwrap().turns, 8);
+}
+
+#[tokio::test]
+async fn failed_song_never_submits_a_followup_even_on_resume() {
+    let f = support::Fixture::start(100, json!({})).await;
+    {
+        let mut state = f.state.lock().unwrap();
+        let rid = format!("run-{}-1", state.namespace);
+        let sid = format!("session-{}", state.namespace);
+        state.trace_records.insert(rid.clone(),json!({"run":{"id":rid,"session_id":sid,"status":"failed"},
+            "model_calls":[{"provider":"fixture","model":"fixture","usage_reported":true,"usage":{"input_tokens":127,"output_tokens":2,"total_tokens":129},"duration_ms":3}],"invocations":[]}));
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let auth = temp.path().join("auth.json");
+    f.auth(&auth);
+    let port = Harness::new(&auth, 1000, 30).unwrap();
+    let fp = port.fingerprint().await.unwrap();
+    let prompts = vec!["song".into(), "music video".into()];
+    for _ in 0..2 {
+        let outcome = port
+            .execute(&temp.path().join("case"), &prompts, &fp, &[])
+            .await
+            .unwrap();
+        assert_eq!(outcome["turn_states"], json!(["failed"]));
+        assert_eq!(outcome["tokens"], 129);
+        assert_eq!(f.state.lock().unwrap().turns, 1);
+    }
+}
+
+#[tokio::test]
+async fn mismatched_delivery_digest_rejects_download_without_repeating_the_run() {
+    let f = support::Fixture::start(100, json!({})).await;
+    let temp = tempfile::tempdir().unwrap();
+    let auth = temp.path().join("auth.json");
+    f.auth(&auth);
+    let port = Harness::new(&auth, 1000, 30).unwrap();
+    let fp = port.fingerprint().await.unwrap();
+    let good = exoharness_benchmark::contracts::sha256(b"<!doctype html><html>Rust</html>");
+    for (case, sha, valid) in [("wrong", "0".repeat(64), false), ("good", good, true)] {
+        f.state.lock().unwrap().response_override = Some(
+            json!({"artifacts":[{"artifact_id":"file","filename":"page.html","download_url":format!("{}/download/page.html",f.origin),"sha256":sha}]}),
+        );
+        let directory = temp.path().join(case);
+        let outcome = port
+            .execute(&directory, &["page".into()], &fp, &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome["artifact_errors"].as_array().unwrap().is_empty(),
+            valid
+        );
+        assert_eq!(directory.join("artifact-0.html").exists(), valid);
+        assert_eq!(outcome["tokens"], 100);
+        assert_eq!(
+            port.execute(&directory, &["page".into()], &fp, &[])
+                .await
+                .unwrap(),
+            outcome
+        );
+    }
+    assert_eq!(f.state.lock().unwrap().turns, 2);
+    assert!(!f.state.lock().unwrap().authenticated_download);
+}

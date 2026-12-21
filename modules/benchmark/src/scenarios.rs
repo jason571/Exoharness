@@ -6,7 +6,10 @@ pub fn suite(kind: &str, audio_sha: Option<&str>) -> Result<Suite> {
     let data = match kind {
         "text-smoke" => include_str!("scenarios/text-smoke.json"),
         "workflows" => include_str!("scenarios/workflows.json"),
+        "delivery-chains" => include_str!("scenarios/delivery-chains.json"),
+        "conversation" => include_str!("scenarios/conversation.json"),
         "current-reports" => include_str!("scenarios/current-reports.json"),
+        "presentation-cost" => include_str!("scenarios/presentation-cost.json"),
         _ => return Err(crate::Error::Invalid("Unknown suite kind".into())),
     };
     let mut value: serde_json::Value = serde_json::from_str(data)?;

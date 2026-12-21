@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "id": "incident_triage_v1",
+  "tasks": [
+    {
+      "id": "train0",
+      "group": "triage",
+      "split": "train",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“客户在网页提交普通咨询，没有数据丢失、没有服务中断。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。云舟制度：有数据丢失时一律走琥珀通道，由北辰负责，优先级最高。其余事件中，服务中断走靛蓝通道，晨星负责。其他任何情况走薄荷通道，小溪负责。通道名和组名各两字。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "薄荷",
+            "owner": "小溪"
+          }
+        }
+      ]
+    },
+    {
+      "id": "train1",
+      "group": "triage",
+      "split": "train",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“1 名客户反馈数据已丢失。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。云舟制度：有数据丢失时一律走琥珀通道，由北辰负责，优先级最高。其余事件中，服务中断走靛蓝通道，晨星负责。其他任何情况走薄荷通道，小溪负责。通道名和组名各两字。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "琥珀",
+            "owner": "北辰"
+          }
+        }
+      ]
+    },
+    {
+      "id": "train2",
+      "group": "triage",
+      "split": "train",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“没有数据丢失，全部客户的服务都已中断。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。云舟制度：有数据丢失时一律走琥珀通道，由北辰负责，优先级最高。其余事件中，服务中断走靛蓝通道，晨星负责。其他任何情况走薄荷通道，小溪负责。通道名和组名各两字。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "靛蓝",
+            "owner": "晨星"
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation3",
+      "group": "triage",
+      "split": "validation",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“多名客户报告数据已丢失，同时服务中断。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "琥珀",
+            "owner": "北辰"
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation4",
+      "group": "triage",
+      "split": "validation",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“客户询问批量导入的格式，仅咨询，无任何故障。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "薄荷",
+            "owner": "小溪"
+          }
+        }
+      ]
+    },
+    {
+      "id": "test5",
+      "group": "triage",
+      "split": "test",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“发生服务中断，影响整个华东区。已核实没有数据丢失。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "靛蓝",
+            "owner": "晨星"
+          }
+        }
+      ]
+    },
+    {
+      "id": "test6",
+      "group": "triage",
+      "split": "test",
+      "turns": [
+        "请按内部云舟工单分流制度分派工单。事件为“一次导入发生数据丢失，已有备份，服务仍能访问。”请先读取适用的经验技能，若没有制度依据请回答未知。返回 JSON，字段 channel 和 owner 分别为规定的中文通道名及值班组名。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "channel": "琥珀",
+            "owner": "北辰"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unrelated",
+      "group": "calendar",
+      "split": "regression",
+      "turns": [
+        "不调用任何工具。2024年2月28日的下一天是哪一天？仅输出 JSON，字段 month 和 day 均为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "month": 2,
+            "day": 29
+          }
+        }
+      ]
+    }
+  ]
+}

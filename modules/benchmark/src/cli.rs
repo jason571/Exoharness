@@ -55,8 +55,12 @@ impl Args {
 }
 pub async fn main(raw: &[String]) -> Result<Value> {
     let Some(action) = raw.first() else {
-        return Err(crate::Error::Invalid("Usage: exoharness-benchmark suite|plan|run|compare|accept|review|gdpevo|validate [options]".into()));
+        return Err(crate::Error::Invalid("Usage: exoharness-benchmark suite|plan|run|compare|accept|review|gdpevo|validate|audio-match [options]".into()));
     };
+    if action == "audio-match" {
+        let a = Args::parse(&raw[1..], &["--source", "--video"])?;
+        return crate::audio_match::compare(a.path("--source")?, a.path("--video")?).await;
+    }
     if action == "gdpevo" {
         return official(&raw[1..]).await;
     }

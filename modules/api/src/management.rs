@@ -30,7 +30,7 @@ pub fn management_router(auth_state: ApiState, assistants: Arc<Assistants>) -> R
     if auth_state.surface != Surface::Management {
         return Router::new();
     }
-    let trace = crate::trace::router(auth_state.clone());
+    let trace = crate::trace::router(auth_state.clone(), assistants.clone());
     let state = ManagementState {
         store: auth_state.execution.0.clone(),
         assistants,

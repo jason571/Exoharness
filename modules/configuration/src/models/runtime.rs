@@ -21,7 +21,51 @@ impl ModelBinding {
     }
 }
 impl Models {
+    /// Discovery credentials are bound to an exact configured loopback endpoint.
+    pub fn local_key(&self, name: &str, base: &str) -> Result<Option<String>> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigurationError::PrivateFile)?;
+        if let Some(root) = &self.root {
+            *state = persistence::load(root)?;
+        }
+        let index = selection::index(&state.catalog, "providers", name)?;
+        let provider = &state.catalog["providers"][index];
+        if !local_endpoint(base)
+            || provider["base_url"]
+                .as_str()
+                .map(|s| s.trim_end_matches('/'))
+                != Some(base.trim_end_matches('/'))
+            || provider["enabled"] == false
+            || !compatible(provider)
+        {
+            return Err(ConfigurationError::Invalid(
+                "本地服务地址与保存的接口不匹配",
+            ));
+        }
+        if provider["api_key_configured"] != true {
+            return Ok(None);
+        }
+        let bytes = credentials::read(
+            state
+                .root
+                .as_deref()
+                .ok_or(ConfigurationError::PrivateFile)?,
+            name,
+        )?;
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| ConfigurationError::PrivateFile)
+    }
+
     pub fn bind_enabled(&self, name: &str) -> Result<ModelBinding> {
+        self.binding(name, false)
+    }
+    pub fn bind_local_diagnostic(&self, name: &str) -> Result<ModelBinding> {
+        self.binding(name, true)
+    }
+    fn binding(&self, name: &str, local_test: bool) -> Result<ModelBinding> {
         let mut state = self
             .state
             .lock()
@@ -34,7 +78,13 @@ impl Models {
         let provider_name = model["provider"].as_str().ok_or(ConfigurationError::Json)?;
         let index = selection::index(&state.catalog, "providers", provider_name)?;
         let provider = &state.catalog["providers"][index];
-        if model["enabled"].as_bool() == Some(false) || provider["enabled"].as_bool() == Some(false)
+        if provider["enabled"] == false
+            || if local_test {
+                !compatible(provider)
+                    || !local_endpoint(provider["base_url"].as_str().unwrap_or_default())
+            } else {
+                model["enabled"] == false
+            }
         {
             return Err(ConfigurationError::Invalid("model or provider is disabled"));
         }
@@ -57,4 +107,24 @@ impl Models {
             credential,
         })
     }
+}
+
+pub(super) fn compatible(p: &Value) -> bool {
+    matches!(
+        p["api"].as_str(),
+        Some("openai_compatible" | "openai_transcription" | "openai_speech")
+    )
+}
+pub fn local_endpoint(base: &str) -> bool {
+    let Ok(uri) = base.parse::<http::Uri>() else {
+        return false;
+    };
+    matches!(uri.scheme_str(), Some("http" | "https"))
+        && matches!(uri.host(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        && uri
+            .authority()
+            .is_some_and(|a| !a.as_str().contains('@') && uri.port_u16().is_some_and(|p| p > 0))
+        && matches!(uri.path(), "/v1" | "/v1/")
+        && uri.query().is_none()
+        && !base.contains(['#', '\\'])
 }

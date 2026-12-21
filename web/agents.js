@@ -90,7 +90,7 @@
     return payload;
   }
   function avatarUrl(avatar) {
-    return avatar?.asset_id ? `/v1/agent-assets/${encodeURIComponent(avatar.asset_id)}` : null;
+    return avatar?.asset_id ? `/v1/agent-assets/${encodeURIComponent(avatar.asset_id)}?preview=1` : null;
   }
   function setAvatar(target, avatar, text, source) {
     target.replaceChildren();
@@ -98,9 +98,12 @@
     const url = source || avatarUrl(avatar);
     if (url) {
       const image = element("img");
+      image.decoding = "async";
+      if (target.classList.contains("agent-list-avatar")) image.loading = "lazy";
       image.src = url;
       image.alt = "\u667A\u80FD\u52A9\u7406\u5934\u50CF\u9884\u89C8";
       image.addEventListener("error", () => {
+        if (image.parentElement !== target) return;
         target.classList.remove("has-image");
         target.textContent = text || "AI";
       }, { once: true });
@@ -115,6 +118,7 @@
     state.previewUrl = null;
   }
   function updateAvatarPreview() {
+    $("#remove-agent-avatar").disabled = !state.avatar && !state.pendingAvatar;
     setAvatar(
       $("#agent-avatar-preview"),
       state.avatar,
@@ -298,7 +302,7 @@
     $("#default-agent-summary").dataset.i18n = currentDefault ? "off" : "on";
     $("#default-agent-summary").textContent = currentDefault?.display_name || "\u5C1A\u672A\u8BBE\u7F6E";
     if (!state.profiles.length) {
-      list.append(element("p", "settings-empty", "\u8FD8\u6CA1\u6709\u667A\u80FD\u52A9\u7406\u3002\u5DE6\u4FA7\u586B\u5199\u540E\u4FDD\u5B58\u5373\u53EF\u521B\u5EFA\u3002"));
+      list.append(element("p", "settings-empty", "\u8FD8\u6CA1\u6709\u667A\u80FD\u52A9\u7406\u3002\u586B\u5199\u8868\u5355\u540E\u4FDD\u5B58\u5373\u53EF\u521B\u5EFA\u3002"));
       return;
     }
     for (const profile of state.profiles) {
@@ -356,8 +360,7 @@
     $("#agent-default").checked = profile.is_default;
     $("#agent-default").disabled = profile.is_default;
     $("#agent-form-title").textContent = `\u4FEE\u6539\u667A\u80FD\u52A9\u7406 \xB7 ${profile.display_name}`;
-    $("#agent-avatar-upload-label").textContent = "\u66F4\u6362\u5934\u50CF";
-    $("#save-agent-profile").textContent = `\u66F4\u65B0\u5F53\u524D\u52A9\u7406 \xB7 ${profile.display_name}`;
+    $("#save-agent-profile").textContent = "\u4FDD\u5B58\u4FEE\u6539";
     state.skillSelection = new Set(profile.access?.skills.mode === "selected" ? profile.access.skills.ids : profile.skill_ids);
     for (const [scope] of scopes) {
       const rule = profile.access?.[scope];
@@ -372,7 +375,7 @@
     setDirty(false);
     renderCapabilities();
     updateAvatarPreview();
-    renderProfiles();
+    highlightProfile();
     renderProfileActions();
   }
   function resetForm() {
@@ -389,7 +392,6 @@
     $("#agent-enabled").disabled = false;
     $("#agent-default").disabled = false;
     $("#agent-form-title").textContent = "\u521B\u5EFA\u667A\u80FD\u52A9\u7406";
-    $("#agent-avatar-upload-label").textContent = "\u9009\u62E9\u5934\u50CF";
     $("#save-agent-profile").textContent = "\u521B\u5EFA\u667A\u80FD\u52A9\u7406";
     state.skillSelection.clear();
     state.modes = { skills: "selected", mcp: "selected", tools: "none", models: "none" };
@@ -404,34 +406,46 @@
     setCapabilityTab("skills");
     renderCapabilities();
     updateAvatarPreview();
-    renderProfiles();
+    highlightProfile();
     renderProfileActions();
   }
-  async function refresh() {
-    const [profiles, capabilities, modelCatalog] = await Promise.all([
-      api("/v1/agent-profiles"),
+  function highlightProfile() {
+    document.querySelectorAll("#agent-profile-list [data-profile-id]").forEach((item) => {
+      const current = item.dataset.profileId === state.selected?.id;
+      item.classList.toggle("selected", current);
+      item.setAttribute("aria-pressed", String(current));
+    });
+  }
+  async function refresh(initial = false) {
+    const list = $("#agent-profile-list");
+    list.setAttribute("aria-busy", "true");
+    const profiles = api("/v1/agent-profiles").then((rows) => {
+      state.profiles = rows;
+      if (list.querySelector("[data-retry]")) return;
+      renderProfiles();
+    });
+    const catalogs = initial ? Promise.all([
       api("/v1/assistant-capabilities"),
       api("/v1/model-catalog")
-    ]);
-    state.profiles = profiles;
-    state.modelCatalog = modelCatalog;
-    state.capabilities = withModels(capabilities);
-    renderProfiles();
-    if (state.selected) {
-      const updated = state.profiles.find((profile) => profile.id === state.selected?.id);
-      if (updated) await selectProfile(updated.id);
+    ]).then(([capabilities, modelCatalog]) => {
+      state.modelCatalog = modelCatalog;
+      state.capabilities = withModels(capabilities);
+    }) : Promise.resolve();
+    try {
+      await Promise.all([profiles, catalogs]);
+      const requested = state.selected?.id || new URLSearchParams(location.search).get("profile");
+      const preferred = state.profiles.find((p) => p.id === requested) || state.profiles.find((p) => p.is_default) || state.profiles[0];
+      if (preferred) populateForm(preferred);
       else resetForm();
-    } else {
-      const requested = new URLSearchParams(location.search).get("profile");
-      const preferred = state.profiles.find((p) => p.id === requested) || state.profiles.find((profile) => profile.is_default) || state.profiles[0];
-      if (preferred) await selectProfile(preferred.id);
-      else renderCapabilities();
+    } finally {
+      list.setAttribute("aria-busy", "false");
     }
   }
-  async function selectProfile(id) {
+  function selectProfile(id) {
+    if (state.selected?.id === id && !state.dirty) return;
     if (state.dirty && !window.confirm("\u653E\u5F03\u5C1A\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\u5E76\u5207\u6362\u52A9\u7406\uFF1F")) return;
-    const detail = await api(`/v1/agent-profiles/${encodeURIComponent(id)}`);
-    populateForm(detail);
+    const profile = state.profiles.find((p) => p.id === id);
+    if (profile) populateForm(profile);
   }
   function fileAsBase64(file) {
     return new Promise((resolve, reject) => {
@@ -467,6 +481,7 @@
     const removedStale = staleSelectionCount();
     const submit = $("#agent-profile-form button[type=submit]");
     submit.disabled = true;
+    $(".agent-management-grid").inert = true;
     try {
       const avatar = await uploadAvatar();
       const common = {
@@ -497,7 +512,6 @@
         if ($("#agent-default").checked && !state.selected.is_default) {
           await setDefault(id);
         }
-        state.selected = await api(`/v1/agent-profiles/${encodeURIComponent(id)}`);
       } else {
         const id = $("#agent-id").value.trim();
         state.selected = await api("/v1/agent-profiles", {
@@ -516,6 +530,7 @@
       await refresh();
       showToast((updating ? `\u5DF2\u66F4\u65B0\u5F53\u524D\u52A9\u7406\u201C${state.selected.display_name}\u201D\uFF1B\u5DF2\u6709\u4F1A\u8BDD\u4ECD\u4FDD\u7559\u539F\u5FEB\u7167` : `\u5DF2\u521B\u5EFA\u667A\u80FD\u52A9\u7406\u201C${state.selected.display_name}\u201D`) + (removedStale ? `\uFF1B\u5DF2\u81EA\u52A8\u79FB\u9664 ${removedStale} \u9879\u5DF2\u5220\u9664\u7684\u80FD\u529B\u767B\u8BB0` : ""));
     } finally {
+      $(".agent-management-grid").inert = false;
       submit.disabled = false;
     }
   }
@@ -527,13 +542,14 @@
   }
   async function handleProfileList(event) {
     const item = event.target.closest("[data-profile-id]");
-    if (item?.dataset.profileId) await selectProfile(item.dataset.profileId);
+    if (item?.dataset.profileId) selectProfile(item.dataset.profileId);
   }
   async function handleProfileActions(event) {
     if (!state.selected) return;
     const button = event.target.closest("button");
     if (!button) return;
     const id = state.selected.id;
+    if (state.dirty && !window.confirm("\u653E\u5F03\u5C1A\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\uFF1F")) return;
     if (button.dataset.action === "default") {
       await setDefault(id);
     } else if (button.dataset.action === "delete") {
@@ -542,6 +558,7 @@
         method: "DELETE",
         body: { actor: "web-console", confirm: true }
       });
+      setDirty(false);
       resetForm();
     } else {
       return;
@@ -578,7 +595,14 @@
   }
   $("#agent-profile-form").addEventListener("submit", guarded((event) => saveProfile(event)));
   $("#agent-profile-list").addEventListener("click", guarded((event) => handleProfileList(event)));
-  $("#agent-profile-actions-panel").addEventListener("click", guarded((event) => handleProfileActions(event)));
+  $("#agent-profile-actions-panel").addEventListener("click", guarded(async (event) => {
+    grid.inert = true;
+    try {
+      await handleProfileActions(event);
+    } finally {
+      grid.inert = false;
+    }
+  }));
   $("#new-agent").addEventListener("click", () => resetForm());
   function filterCapabilities() {
     state.filters[state.activeScope].query = $("#agent-capability-search").value;
@@ -637,8 +661,13 @@
     const button = $("#refresh-agent-capabilities");
     button.disabled = true;
     try {
-      state.modelCatalog = await api("/v1/model-catalog");
-      state.capabilities = withModels(await api("/v1/assistant-capabilities"));
+      const [catalog, capabilities] = await Promise.all([
+        api("/v1/model-catalog"),
+        api("/v1/assistant-capabilities")
+      ]);
+      state.modelCatalog = catalog;
+      state.capabilities = withModels(capabilities);
+      renderDefaultLlm($("#agent-default-llm").value);
       renderCapabilities();
       showToast("\u80FD\u529B\u5217\u8868\u5DF2\u5237\u65B0\uFF0C\u672A\u4FDD\u5B58\u7684\u52A9\u7406\u914D\u7F6E\u5DF2\u4FDD\u7559");
     } finally {
@@ -649,14 +678,11 @@
   $("#agent-avatar-file").addEventListener("change", guarded(async () => {
     const input = $("#agent-avatar-file");
     const file = input.files?.[0];
+    input.value = "";
     if (!file) return;
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("\u5934\u50CF\u5FC5\u987B\u662F PNG\u3001JPEG \u6216 WebP");
     if (file.size > 2 * 1024 * 1024) throw new Error("\u5934\u50CF\u4E0D\u80FD\u8D85\u8FC7 2 MiB");
-    state.pendingAvatar = file;
-    clearPreviewUrl();
-    state.previewUrl = URL.createObjectURL(file);
-    updateAvatarPreview();
-    input.value = "";
+    useAvatar(file);
   }));
   $("#remove-agent-avatar").addEventListener("click", () => {
     setDirty(true);
@@ -667,5 +693,101 @@
   });
   window.addEventListener("beforeunload", clearPreviewUrl);
   void checkService();
-  void refresh().catch((error) => showToast(error instanceof Error ? error.message : String(error), true));
+  var grid = $(".agent-management-grid");
+  grid.inert = true;
+  void refresh(true).then(() => {
+    grid.inert = false;
+  }).catch((error) => {
+    grid.inert = false;
+    $(".agent-profile-editor").inert = true;
+    $("#new-agent").disabled = true;
+    const retry = element("button", "button secondary", "\u91CD\u65B0\u52A0\u8F7D\u52A9\u7406");
+    retry.type = "button";
+    retry.dataset.retry = "true";
+    retry.onclick = () => location.reload();
+    $("#agent-profile-list").replaceChildren(retry);
+    showToast(error instanceof Error ? error.message : String(error), true);
+  });
+  function useAvatar(file) {
+    state.pendingAvatar = file;
+    clearPreviewUrl();
+    state.previewUrl = URL.createObjectURL(file);
+    updateAvatarPreview();
+    setDirty(true);
+  }
+  var picker = $("#agent-avatar-picker");
+  var sheet = new Image();
+  var avatarMessage = $("#agent-avatar-message");
+  var avatarNames = [
+    "\u9752\u5C9A",
+    "\u963F\u8FB0",
+    "\u6696\u9633",
+    "\u535A\u8FDC",
+    "\u5C0F\u97F3",
+    "\u5C0F\u72D0",
+    "\u718A\u732B",
+    "\u67EF\u57FA",
+    "\u732B\u5934\u9E70",
+    "\u84DD\u732B",
+    "\u661F\u822A",
+    "\u65B9\u7CD6",
+    "\u8C46\u82BD",
+    "\u591C\u5DE1",
+    "\u6843\u6843",
+    "\u5C0F\u9EC4\u9E2D",
+    "\u68D5\u718A",
+    "\u4F01\u9E45",
+    "\u767D\u5154",
+    "\u5C0F\u9F99"
+  ];
+  function showPicker() {
+    avatarMessage.textContent = "";
+    if (!sheet.getAttribute("src")) {
+      sheet.onload = () => {
+        avatarMessage.textContent = "";
+      };
+      sheet.onerror = () => {
+        avatarMessage.textContent = "\u5934\u50CF\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00";
+        sheet.removeAttribute("src");
+      };
+      sheet.src = "/assets/agent-avatars-v1.jpg";
+    }
+    const choices = $(".avatar-picker-grid");
+    if (!choices.childElementCount) {
+      avatarNames.forEach((name, index) => {
+        const choice = element("button", "avatar-picker-choice");
+        choice.type = "button";
+        choice.setAttribute("aria-label", name);
+        choice.title = name;
+        choice.style.backgroundPosition = `${index % 5 * 25}% ${Math.floor(index / 5) * 100 / 3}%`;
+        choice.addEventListener("click", guarded(async () => {
+          const epoch = ++pickerEpoch;
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 276;
+          try {
+            await sheet.decode();
+          } catch {
+            if (epoch === pickerEpoch) avatarMessage.textContent = "\u5934\u50CF\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00";
+            return;
+          }
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("\u5934\u50CF\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00");
+          context.drawImage(sheet, index % 5 * 280 + 2, Math.floor(index / 5) * 280 + 2, 276, 276, 0, 0, 276, 276);
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94));
+          if (!picker.open || epoch !== pickerEpoch) return;
+          if (!blob) throw new Error("\u5934\u50CF\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00");
+          useAvatar(new File([blob], `avatar-${index + 1}.jpg`, { type: "image/jpeg" }));
+          picker.close();
+        }));
+        choices.append(choice);
+      });
+    }
+    pickerEpoch++;
+    picker.showModal();
+    if (!sheet.complete) avatarMessage.textContent = "\u52A0\u8F7D\u4E2D";
+  }
+  var pickerEpoch = 0;
+  $("#choose-agent-avatar").addEventListener("click", showPicker);
+  $("#agent-avatar-close").addEventListener("click", () => picker.close());
+  $("#agent-avatar-upload-label").addEventListener("click", () => $("#agent-avatar-file").click());
 })();

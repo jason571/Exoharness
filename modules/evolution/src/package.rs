@@ -209,6 +209,35 @@ pub fn compile(
             ])
             .into_bytes(),
         );
+        let mut bindings = json!({});
+        for workflow in &workflows {
+            for source in list(&workflow["sources"])? {
+                for row in trajectories
+                    .rows
+                    .iter()
+                    .filter(|r| r["train_id"] == *source && r["verified_delivery"] == true)
+                {
+                    for step in list(&row["steps"])? {
+                        if step["outcome"] == "success"
+                            && !step["binding"].is_null()
+                            && list(&workflow["steps"])?
+                                .iter()
+                                .any(|s| s["tool"] == step["tool"])
+                        {
+                            let name = text(&step["tool"])?;
+                            ensure(
+                                bindings[name].is_null() || bindings[name] == step["binding"],
+                                "Inconsistent tool revisions in evidence",
+                            )?;
+                            bindings[name] = step["binding"].clone();
+                        }
+                    }
+                }
+            }
+        }
+        if bindings != json!({}) {
+            provenance["bindings"] = bindings;
+        }
         provenance["method"] = json!("workflow");
         provenance["training_evidence_sha256"] = json!(trajectories.identity);
         provenance["learning_skill_sha256"] = json!(sha256(INSTRUCTIONS.as_bytes()));

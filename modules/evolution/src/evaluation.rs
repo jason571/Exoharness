@@ -16,27 +16,49 @@ pub fn reuse_failures(
     resource_index: Option<&Value>,
 ) -> Result<BTreeSet<String>> {
     let mut reasons = BTreeSet::new();
-    if !list(&outcome["skill_reads"])?
+    let before = outcome["first_action"].as_u64().unwrap_or(u64::MAX);
+    let matches = |r: &Value| {
+        r["id"] == policy.skill_id()
+            && r["revision"] == *revision
+            && r["position"].as_u64().is_some_and(|p| p < before)
+            && r["turn"]
+                .as_u64()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| outcome["run_ids"].get(n as usize))
+                .is_some_and(|id| id.is_string() && id == &r["run_id"])
+    };
+    let roots: Vec<_> = list(&outcome["skill_reads"])?
         .iter()
-        .any(|r| r["id"] == policy.skill_id() && r["revision"] == *revision)
-    {
+        .filter(|r| matches(r) && r["path"] == "SKILL.md")
+        .collect();
+    if roots.is_empty() {
         reasons.insert("experience_not_read_in_every_candidate_attempt".into());
     }
+    if outcome["unresolved_invocations"] == true {
+        reasons.insert("unresolved_invocation".into());
+    }
     if let Some(index) = resource_index {
-        let selected: Vec<_> = list(&outcome["skill_resource_reads"])?
-            .iter()
-            .filter(|r| r["id"] == policy.skill_id() && r["revision"] == *revision)
-            .flat_map(|r| r["resources"].as_array().into_iter().flatten())
-            .collect();
-        if selected.is_empty()
-            || selected.iter().any(|r| {
-                !index["resources"].as_array().is_some_and(|expected| {
-                    expected
-                        .iter()
-                        .any(|e| r["path"] == e["path"] && r["sha256"] == e["sha256"])
+        let valid = list(&outcome["skill_resource_reads"])?.iter().any(|r| {
+            matches(r)
+                && r["path"] == "resource-index.json"
+                && roots.iter().any(|root| {
+                    root["run_id"] == r["run_id"]
+                        && root["position"].as_u64() < r["position"].as_u64()
                 })
-            })
-        {
+                && r["resources"].as_array().is_some_and(|v| {
+                    (1..=2).contains(&v.len())
+                        && v.iter().all(|s| {
+                            index["resources"].as_array().is_some_and(|resources| {
+                                resources.iter().any(|e| {
+                                    s["path"] == e["path"]
+                                        && s["sha256"] == e["sha256"]
+                                        && s["id"] == e["id"]
+                                })
+                            })
+                        })
+                })
+        });
+        if !valid {
             reasons.insert("matching_experience_resources_not_read".into());
         }
     }
@@ -67,6 +89,54 @@ pub async fn stable(port: &dyn BenchmarkHarness, skill: &str) -> Result<Value> {
         .await?;
     normalize(config, skill)
 }
+pub async fn check_isolation(
+    baseline: &dyn BenchmarkHarness,
+    canary: &dyn BenchmarkHarness,
+    production: &dyn ManagementPort,
+) -> Result<String> {
+    let left = [baseline.portal(), baseline.management().origin()];
+    let right = [canary.portal(), canary.management().origin()];
+    ensure(
+        !left.contains(&production.origin())
+            && !right.contains(&production.origin())
+            && left.iter().all(|url| !right.contains(url)),
+        "Evaluation and production addresses overlap",
+    )?;
+    let mut unique = BTreeSet::new();
+    let mut installs = Vec::new();
+    for port in [production, baseline.management(), canary.management()] {
+        let id = port
+            .api("/v1/evaluation/identity", None, "GET", false)
+            .await?;
+        ensure(
+            id["protocol"] == 1 && id.get("embedding").is_some(),
+            "Unknown evaluation protocol",
+        )?;
+        for field in ["instance", "execution", "registry", "packages"] {
+            let value = text(&id[field])?;
+            ensure(
+                !value.trim().is_empty() && unique.insert(value.to_owned()),
+                "Missing or shared evaluation backend",
+            )?;
+        }
+        installs.push(id);
+    }
+    for (port, i) in [(baseline, 1), (canary, 2)] {
+        ensure(
+            port.portal_identity().await? == installs[i],
+            "Portal and management do not share an instance",
+        )?;
+        ensure(
+            installs[0]["embedding"] == installs[i]["embedding"],
+            "Embedding configuration differs",
+        )?;
+    }
+    // Process IDs may change on restart. Pin durable storage, not the process lifetime.
+    for id in &mut installs {
+        id.as_object_mut().unwrap().remove("instance");
+    }
+    Ok(digest(&json!(installs)))
+}
 pub async fn check_environment(
     policy: &Policy,
     baseline: &dyn BenchmarkHarness,
@@ -88,13 +158,7 @@ pub async fn check_environment(
             && canary.management().runtime()? == pinned,
         "Use the pinned actual production binary",
     )?;
-    ensure(
-        baseline.portal() != canary.portal()
-            && baseline.portal() != production.origin()
-            && canary.portal() != production.origin()
-            && baseline.management().origin() != canary.management().origin(),
-        "Use isolated baseline, canary and production services",
-    )?;
+    let isolation = check_isolation(baseline, canary, production).await?;
     let skill = policy.skill_id();
     let a = stable(baseline, &skill).await?;
     let b = stable(canary, &skill).await?;
@@ -116,7 +180,7 @@ pub async fn check_environment(
     )?;
     baseline.fingerprint().await?;
     canary.fingerprint().await?;
-    Ok(digest(&actual))
+    Ok(digest(&json!([actual, isolation])))
 }
 struct Scoped<'a> {
     port: &'a dyn BenchmarkHarness,
@@ -145,23 +209,37 @@ impl BenchmarkHarness for Scoped<'_> {
     async fn fingerprint(&self) -> Result<String> {
         self.port.fingerprint().await
     }
-    async fn execute(
+    async fn portal_identity(&self) -> Result<Value> {
+        self.port.portal_identity().await
+    }
+    async fn execute_as(
         &self,
         root: &Path,
         prompts: &[String],
         fingerprint: &str,
         attachments: &[Value],
+        purpose: exoharness_benchmark::harness::Purpose,
     ) -> Result<Value> {
         self.port
-            .execute(root, prompts, fingerprint, attachments)
+            .execute_as(root, prompts, fingerprint, attachments, purpose)
             .await
     }
 }
 pub fn phase_suite(suite: &Suite, group: &str, split: &str) -> Result<Suite> {
+    let regression_groups: BTreeSet<_> = suite
+        .tasks()
+        .iter()
+        .filter(|t| split == "test" && t["split"] == "regression")
+        .map(|t| t["group"].as_str().unwrap())
+        .collect();
     let mut tasks: Vec<_> = suite
         .tasks()
         .iter()
-        .filter(|t| t["group"] == group && (t["split"] == "train" || t["split"] == split))
+        .filter(|t| {
+            (t["group"] == group && (t["split"] == "train" || t["split"] == split))
+                || (regression_groups.contains(t["group"].as_str().unwrap())
+                    && matches!(t["split"].as_str(), Some("train" | "regression")))
+        })
         .cloned()
         .collect();
     ensure(
@@ -219,7 +297,8 @@ pub async fn compare(
         .iter()
         .map(|v| Ok(text(v)?.to_string()))
         .collect::<Result<Vec<_>>>()?;
-    let mut decision = metrics::retain(
+    let tolerance = policy.value()["cost_tolerance"].as_f64().unwrap_or(0.40);
+    let mut decision = metrics::retain_with_tolerance(
         rows,
         Retention {
             tasks: &ids,
@@ -228,6 +307,7 @@ pub async fn compare(
             min_savings: policy.value()["min_savings"].as_f64().expect("fraction"),
             runtimes: Some(&report["runtime_fingerprints"]),
         },
+        tolerance,
     );
     let mut reasons: std::collections::BTreeSet<String> = list(&decision["reasons"])?
         .iter()
@@ -251,6 +331,15 @@ pub async fn compare(
             reasons.insert("attempt_token_ceiling".into());
         }
         let outcome = evidence::read(&root.join(text(&row["key"])?).join("outcome.json"))?;
+        if row["split"] == "regression" {
+            if list(&outcome["skill_reads"])?
+                .iter()
+                .any(|r| r["id"] == policy.skill_id())
+            {
+                reasons.insert("unrelated_experience_read".into());
+            }
+            continue;
+        }
         reasons.extend(reuse_failures(
             policy,
             &outcome,
@@ -272,18 +361,57 @@ pub async fn compare(
     report["policy_sha256"] = json!(policy.sha256());
     report["actual_persisted_skill"] = json!(true);
     report["skill_revision"] = phase.revision.clone();
+    // Bind human review to exactly the report the reviewer saw. Recompute the
+    // target-only gain when a review changes delivery outcomes.
+    let target_gate = |report: &mut Value| -> Result<()> {
+        let targets: Vec<_> = list(&report["rows"])?
+            .iter()
+            .filter(|r| r["split"] != "regression")
+            .cloned()
+            .collect();
+        if targets.len() != list(&report["rows"])?.len() {
+            let target_ids: Vec<_> = ids
+                .iter()
+                .filter(|id| targets.iter().any(|r| r["task_id"] == **id))
+                .cloned()
+                .collect();
+            let target = metrics::retain_with_tolerance(
+                &targets,
+                Retention {
+                    tasks: &target_ids,
+                    repeats: policy.n("repeats"),
+                    learning_tokens: Some(phase.learning_tokens),
+                    min_savings: policy.value()["min_savings"].as_f64().unwrap(),
+                    runtimes: Some(&report["runtime_fingerprints"]),
+                },
+                tolerance,
+            );
+            if target["retain"] != true {
+                report["decision"]["retain"] = json!(false);
+                report["decision"]["reasons"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("target_group_not_improved"));
+            }
+            report["decision"]["target_only"] = target;
+        }
+        Ok(())
+    };
+    target_gate(&mut report)?;
     let reviewfile = root.join("delivery-review.json");
     if reviewfile.exists() {
         let hard_reasons: std::collections::BTreeSet<String> =
             list(&report["decision"]["reasons"])?
                 .iter()
                 .filter(|r| {
-                    *r != "delivery_review_pending" && *r != "no_measured_gain_including_learning"
+                    *r != "target_group_not_improved"
+                        && *r != "delivery_review_pending"
+                        && *r != "no_measured_gain_including_learning"
                 })
                 .map(|r| text(r).map(ToOwned::to_owned))
                 .collect::<Result<_>>()?;
         report = campaign::review(&report, &evidence::read_private(&reviewfile)?)?;
-        let mut reviewed = metrics::retain(
+        let mut reviewed = metrics::retain_with_tolerance(
             list(&report["rows"])?,
             Retention {
                 tasks: &ids,
@@ -292,6 +420,7 @@ pub async fn compare(
                 min_savings: policy.value()["min_savings"].as_f64().expect("fraction"),
                 runtimes: Some(&report["runtime_fingerprints"]),
             },
+            tolerance,
         );
         let mut reasons: std::collections::BTreeSet<String> = list(&reviewed["reasons"])?
             .iter()
@@ -313,6 +442,7 @@ pub async fn compare(
         reviewed["retain"] = json!(reasons.is_empty());
         reviewed["reasons"] = json!(reasons);
         report["decision"] = reviewed;
+        target_gate(&mut report)?;
     }
     evidence::write(&root.join("evolution-report.json"), &report)?;
     Ok(report)

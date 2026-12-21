@@ -323,6 +323,17 @@ fn recovery_enumeration_uses_durable_ownership_and_bounded_keyset_pages() {
             "capability_id":"cap","task":{"id":format!("job-{n}")}}),
             )
             .unwrap();
+        assert_eq!(
+            store
+                .pending_mcp_invocation("owner", &call.0, &call.1)
+                .unwrap(),
+            (n != 4).then_some(call.2.clone())
+        );
+        assert!(
+            store
+                .pending_mcp_invocation("foreign", &call.0, &call.1)
+                .is_err()
+        );
         store.chat_cancel("owner", &call.1).unwrap();
     }
     let reopened = PostgresStore::connect(&url, &namespace).unwrap();

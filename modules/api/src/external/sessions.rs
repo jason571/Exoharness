@@ -33,7 +33,6 @@ pub(super) async fn me(
 #[serde(deny_unknown_fields)]
 pub(super) struct Create {
     title: Option<String>,
-    device_id: Option<String>,
 }
 pub(super) async fn create(
     State(state): State<ExternalState>,
@@ -41,24 +40,6 @@ pub(super) async fn create(
     headers: HeaderMap,
     Json(body): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>), IdentityError> {
-    if grant.require_device_id && body.device_id.is_none() {
-        return Err(IdentityError::new(
-            StatusCode::BAD_REQUEST,
-            "device_binding_required",
-            "This application requires a verified device_id to create a conversation",
-        ));
-    }
-    if grant
-        .device_id
-        .as_ref()
-        .is_some_and(|bound| body.device_id.as_ref() != Some(bound))
-    {
-        return Err(IdentityError::new(
-            StatusCode::FORBIDDEN,
-            "device_mismatch",
-            "Conversation device does not match this caller's device",
-        ));
-    }
     let key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -72,56 +53,18 @@ pub(super) async fn create(
         .to_owned();
     let profile = assistant(&state, &grant.assistant_id).await?;
     let result = storage(state.api.execution.0.clone(), move |s| {
-        s.create_external_session_with_device(
-            ExternalSessionRequest {
-                owner: &grant.user_id,
-                client_id: &grant.client_id,
-                request_key: &key,
-                title: body.title.as_deref(),
-                profile: &profile,
-            },
-            body.device_id.as_deref(),
-        )
+        s.create_external_session(ExternalSessionRequest {
+            owner: &grant.user_id,
+            client_id: &grant.client_id,
+            request_key: &key,
+            title: body.title.as_deref(),
+            profile: &profile,
+        })
     })
     .await?;
     Ok((StatusCode::CREATED, Json(result)))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Device {
-    device_id: String,
-}
-pub(super) async fn device(
-    State(state): State<ExternalState>,
-    Extension(grant): Extension<Grant>,
-    Path(session): Path<String>,
-    Json(body): Json<Device>,
-) -> Result<Json<Value>, ApiError> {
-    if grant
-        .device_id
-        .as_ref()
-        .is_some_and(|device| device != &body.device_id)
-    {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "device_mismatch",
-            "Device ID does not match the authenticated caller",
-        ));
-    }
-    Ok(Json(
-        storage(state.api.execution.0.clone(), move |s| {
-            s.set_external_session_device(
-                &grant.user_id,
-                &grant.client_id,
-                &grant.assistant_id,
-                &session,
-                &body.device_id,
-            )
-        })
-        .await?,
-    ))
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct History {

@@ -82,6 +82,18 @@ pub fn external_router(
     tasks: Arc<crate::ChatTasks>,
     tools: Option<Arc<exoharness_tools::ToolRuntime>>,
 ) -> Router {
+    external_router_with_workflows(api, models, assistants, runtime, tasks, tools, None)
+}
+
+pub fn external_router_with_workflows(
+    api: ApiState,
+    models: Arc<Models>,
+    assistants: Arc<Assistants>,
+    runtime: Arc<ModelRuntime>,
+    tasks: Arc<crate::ChatTasks>,
+    tools: Option<Arc<exoharness_tools::ToolRuntime>>,
+    workflows: Option<crate::WorkflowApplication>,
+) -> Router {
     let Some(identity) = api
         .credentials
         .identity
@@ -108,13 +120,9 @@ pub fn external_router(
         .route("/v1/external/me", get(sessions::me))
         .route("/v1/external/sessions", post(sessions::create))
         .route("/v1/external/sessions/{session}", get(sessions::detail))
-        .route(
-            "/v1/external/sessions/{session}/device",
-            axum::routing::put(sessions::device),
-        )
         .with_state(state.clone())
         .merge(crate::chat::external_chat_router(
-            api, models, assistants, runtime, tasks, tools,
+            api, models, assistants, runtime, tasks, tools, workflows,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), gate::gate));
     let public = Router::new()

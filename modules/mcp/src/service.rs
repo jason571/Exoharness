@@ -15,6 +15,7 @@ pub struct Mcp {
     pub secrets: Arc<SecretStore>,
     pub(crate) changes: Mutex<()>,
     validations: tokio::sync::Semaphore,
+    http: std::sync::OnceLock<reqwest::Client>,
 }
 impl Service for Mcp {
     const KEY: &'static str = "mcp";
@@ -26,6 +27,7 @@ impl Mcp {
             secrets,
             changes: Mutex::new(()),
             validations: tokio::sync::Semaphore::new(4),
+            http: std::sync::OnceLock::new(),
         }
     }
     pub fn import(
@@ -91,11 +93,35 @@ impl Mcp {
         }
         result
     }
+    pub async fn connect(
+        &self,
+        record: &StoredCapability,
+        permissions: &[exoharness_contracts::capability::PermissionRecord],
+    ) -> Result<crate::Connection> {
+        crate::Connection::open(
+            record,
+            permissions,
+            &self.secrets,
+            crate::ConnectionOptions::default(),
+            Some(&self.http),
+        )
+        .await
+    }
+
     pub async fn validate(
         &self,
         access: RegistryAccess,
         id: String,
         actor: String,
+    ) -> Result<serde_json::Value> {
+        self.validate_revision(access, id, actor, None).await
+    }
+    pub async fn validate_revision(
+        &self,
+        access: RegistryAccess,
+        id: String,
+        actor: String,
+        expected: Option<i64>,
     ) -> Result<serde_json::Value> {
         let _permit = self
             .validations
@@ -113,15 +139,12 @@ impl Mcp {
         })
         .await
         .map_err(|_| McpError::Configuration)??;
+        if expected.is_some_and(|revision| revision != record.revision) {
+            return Err(StoreError::Conflict.into());
+        }
         // This explicit validation operation grants no execution/enabled state.
         record.enabled = true;
-        let connected = crate::Connection::connect(
-            &record,
-            &permissions,
-            &self.secrets,
-            crate::ConnectionOptions::default(),
-        )
-        .await;
+        let connected = self.connect(&record, &permissions).await;
         let (result, tools, info) = match connected {
             Ok(connection) => {
                 let tools = connection.tools().await;
@@ -146,9 +169,10 @@ impl Mcp {
             return result.map(|_| serde_json::Value::Null);
         }
         let registry = self.registry.clone();
-        let stored_tools = tools.clone();
+        let ready = tools.as_ref().is_some_and(|t| !t.is_empty());
+        let stored_tools = tools;
         let revision = record.revision;
-        tokio::task::spawn_blocking(move || {
+        let tools = tokio::task::spawn_blocking(move || {
             registry.0.observe_capability(
                 &access,
                 &id,
@@ -156,12 +180,13 @@ impl Mcp {
                 stored_tools.as_deref(),
                 &info,
                 &actor,
-            )
+            )?;
+            Ok::<_, StoreError>(stored_tools)
         })
         .await
         .map_err(|_| McpError::Configuration)??;
         Ok(
-            serde_json::json!({"status":if result.is_ok(){"passed"}else{"failed"},"message":if result.is_ok(){"标准MCP连接及工具发现通过"}else{"MCP连接或工具发现未完成；未调用业务工具"},"tools":tools.unwrap_or_default(),"revision":revision,"resumable":false}),
+            serde_json::json!({"status":if ready{"passed"}else{"failed"},"message":if ready{"标准MCP连接及工具发现通过"}else if result.is_ok(){"MCP已连接，工具目录为空，请检查服务并重新验证"}else{"MCP连接或工具发现未完成；未调用业务工具"},"tools":tools.unwrap_or_default(),"revision":revision,"resumable":false}),
         )
     }
 }

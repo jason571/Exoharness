@@ -95,3 +95,58 @@ async fn proposed_tool_in_finalization_is_discarded_and_missing_usage_is_charged
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn unresolved_input_failure_gets_one_bounded_explanation_without_changing_terminal_state() {
+    for reason in [
+        StopReason::InputRejected,
+        StopReason::UnchangedCorrection,
+        StopReason::RecoveryTokenBudget,
+    ] {
+        let mut s = failed();
+        s.blocked = Some(reason.clone());
+        s.input_recovery_targets.insert("renderer".into());
+        s.recovery_tokens = 111_532;
+        s.recovery_token_limit = 196_608;
+        let mut p = limits();
+        p.max_recovery_tokens = 196_608;
+        let mut d = Fixture::new(vec![completion(vec![])], vec![]);
+        assert_eq!(
+            finalize_tool_failure(&mut d, &mut s, &p).await,
+            Some("done".into())
+        );
+        assert_eq!(s.blocked, Some(reason));
+        assert!(s.pending.is_empty() && s.answer.is_none() && d.calls.is_empty());
+        assert_eq!(d.requests.len(), 1);
+        assert!(d.requests[0].tools.is_empty());
+        assert!(d.requests[0].output_token_limit <= 1024);
+        assert!(
+            serde_json::to_string(&d.requests[0])
+                .unwrap()
+                .contains("input_correction_unresolved")
+        );
+        assert!(finalize_tool_failure(&mut d, &mut s, &p).await.is_none());
+        assert_eq!(d.requests.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn remaining_explanation_budget_does_not_reopen_unknown_cancelled_or_persistence_failed_work()
+{
+    for reason in [
+        StopReason::OutcomeUnknown,
+        StopReason::Cancelled,
+        StopReason::PersistenceFailed,
+    ] {
+        let mut s = failed();
+        s.blocked = Some(reason);
+        s.input_recovery_targets.insert("renderer".into());
+        let mut d = Fixture::new(vec![], vec![]);
+        assert!(
+            finalize_tool_failure(&mut d, &mut s, &limits())
+                .await
+                .is_none()
+        );
+        assert!(d.requests.is_empty() && d.calls.is_empty());
+    }
+}

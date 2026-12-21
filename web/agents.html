@@ -35,7 +35,7 @@
 
   <main class="page agent-settings-page">
     <section class="model-page-heading">
-      <div><p class="eyebrow">智能助理</p><h1>为不同任务配置助理</h1><p>独立设置身份、可用能力和发布状态。能力选择由后端执行检查，不只是提示词。</p></div>
+      <div><p class="eyebrow">ASSISTANTS</p><h1>智能助理</h1><p>独立设置身份、可用能力和发布状态。能力选择由后端执行检查，不只是提示词。</p></div>
       <div class="phase-card"><span>默认助理</span><strong id="default-agent-summary">尚未设置</strong><small>用于正式用户端的新对话</small></div>
     </section>
 
@@ -50,7 +50,9 @@
             <div class="agent-identity-row">
               <div class="agent-avatar-editor">
                 <span id="agent-avatar-preview" class="agent-avatar-preview" aria-label="头像预览">AI</span>
-                <label class="button secondary agent-avatar-upload"><span id="agent-avatar-upload-label">选择头像</span><input id="agent-avatar-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+                <button id="choose-agent-avatar" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="agent-avatar-picker">默认头像</button>
+                <button id="agent-avatar-upload-label" class="button secondary" type="button">上传头像</button>
+                <input id="agent-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
                 <button id="remove-agent-avatar" class="button ghost" type="button">移除图片</button>
                 <small>PNG、JPEG 或 WebP，最大 2 MiB</small>
               </div>
@@ -134,15 +136,24 @@
       </article>
 
       <aside class="panel agent-profile-list-panel">
-        <div class="panel-header"><div><h2>助理列表</h2><p class="panel-copy">选择后编辑当前助理；只有点击“创建智能助理”才会新增。</p></div><span id="agent-count" class="count-badge">0 个助理</span></div>
+        <div class="panel-header"><div><h2>助理列表</h2><p class="panel-copy">选择助理进行编辑。</p></div><span id="agent-count" class="count-badge">0 个助理</span></div>
         <button id="new-agent" class="button secondary new-model-button" type="button">＋ 创建智能助理</button>
-        <div id="agent-profile-list" class="agent-profile-list"></div>
+        <div id="agent-profile-list" class="agent-profile-list" aria-busy="true"><p class="panel-copy" role="status">正在加载助理…</p></div>
         <section id="agent-profile-actions-panel" class="agent-revision-panel hidden">
           <h3>管理当前助理</h3>
         </section>
       </aside>
     </section>
   </main>
+  <dialog id="agent-avatar-picker" aria-labelledby="agent-avatar-heading">
+    <div class="avatar-picker-header">
+      <h2 id="agent-avatar-heading">选择默认头像</h2>
+      <button type="button" class="button ghost" id="agent-avatar-close" aria-label="关闭">×</button>
+    </div>
+    <p class="panel-copy">选择后可预览，保存助理后生效。</p>
+    <div class="avatar-picker-grid"></div>
+    <p role="status" id="agent-avatar-message"></p>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

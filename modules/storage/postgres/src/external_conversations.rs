@@ -17,7 +17,7 @@ pub struct ExternalConversationQuery {
     pub limit: usize,
 }
 
-const SELECT: &str = "SELECT e.session_id,e.client_id,e.owner_user_id,e.assistant_id,e.device_id,s.title,s.created_at,s.updated_at,(SELECT count(*) FROM execution_turns t WHERE t.session_id=s.id),r.id,r.status FROM execution_external_sessions e JOIN execution_sessions s ON s.id=e.session_id AND s.owner_user_id=e.owner_user_id LEFT JOIN LATERAL (SELECT id,status FROM execution_runs WHERE session_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true";
+const SELECT: &str = "SELECT e.session_id,e.client_id,e.owner_user_id,e.assistant_id,e.device_id,s.title,s.created_at,s.updated_at,s.turn_total,r.id,r.status FROM execution_external_sessions e JOIN execution_sessions s ON s.id=e.session_id AND s.owner_user_id=e.owner_user_id LEFT JOIN LATERAL (SELECT id,status FROM execution_runs WHERE session_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true";
 const FILTER: &str = "s.archived=0 AND ($1::text IS NULL OR e.client_id=$1) AND ($2='' OR strpos(lower(s.title),lower($2))>0 OR strpos(lower(e.session_id),lower($2))>0 OR strpos(lower(e.owner_user_id),lower($2))>0 OR e.owner_user_id=ANY($3::text[]) OR strpos(lower(COALESCE(e.device_id,'')),lower($2))>0 OR EXISTS (SELECT 1 FROM execution_turns t WHERE t.session_id=s.id AND strpos(lower(t.prompt || ' ' || COALESCE(t.answer,'')),lower($2))>0)) AND ($4::text[] IS NULL OR e.owner_user_id=ANY($4)) AND ($5='' OR strpos(lower(COALESCE(e.device_id,'')),lower($5))>0)";
 
 fn summary(row: &Row) -> Value {

@@ -8,20 +8,26 @@ mod artifacts;
 mod chat;
 mod codec;
 mod model_observation;
+mod experience;
 mod task_context;
 pub use artifacts::StoredArtifact;
 mod control;
 mod conversations;
 mod external_sessions;
 pub use external_sessions::ExternalSessionRequest;
+mod external_chat;
+pub use external_chat::ExternalChatMessage;
 mod external_conversations;
 pub use external_conversations::ExternalConversationQuery;
+mod external_runs;
+pub use external_runs::{ExternalRun, ExternalRunRequest};
 mod invocations;
 mod mcp_admission;
 pub use mcp_admission::InvocationAdmission;
 mod mcp_reconciliation;
 pub use mcp_reconciliation::PendingMcpTask;
 mod journal;
+pub mod history_recall;
 mod knowledge;
 mod overview;
 mod pool;
@@ -145,8 +151,19 @@ impl PostgresStore {
         tx.batch_execute(include_str!(
             "../migrations/0007_external_session_devices.sql"
         ))?;
+        tx.batch_execute(include_str!("../migrations/0008_external_chat.sql"))?;
+        tx.batch_execute(include_str!("../migrations/0009_external_runs.sql"))?;
+        tx.batch_execute(include_str!("../migrations/0010_session_totals.sql"))?;
+        tx.batch_execute(include_str!("../migrations/0011_history_recall.sql"))?;
+        tx.batch_execute(include_str!("../migrations/0012_evaluation_identity.sql"))?;
+        tx.execute("INSERT INTO execution_migrations(version,applied_at) VALUES(12,(extract(epoch FROM clock_timestamp())*1000)::bigint) ON CONFLICT DO NOTHING",&[])?;
+        tx.batch_execute(include_str!("../migrations/0013_experience_observation.sql"))?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn evaluation_namespace(&self) -> Result<String> {
+        Ok(self.connection()?.query_one("SELECT identity::text FROM evaluation_namespace WHERE singleton", &[])?.get(0))
     }
 
     pub fn health(&self) -> Result<()> {

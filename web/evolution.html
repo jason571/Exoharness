@@ -1,0 +1,233 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>自我进化 · ExoHarness</title>
+    <script src="/assets/management-theme.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <link rel="stylesheet" href="/assets/management-theme.css" />
+    <link rel="stylesheet" href="/assets/management.css" />
+    <link rel="stylesheet" href="/assets/evolution.css" />
+    <script defer src="/assets/auth.js"></script>
+    <script defer src="/assets/evolution.js"></script>
+    <script defer src="/assets/i18n.js"></script>
+  </head>
+  <body>
+    <header class="topbar management-header">
+      <a class="brand" href="/overview"
+        ><span class="brand-mark">EH</span
+        ><span><strong>ExoHarness</strong><small>管理控制台</small></span></a
+      >
+      <nav class="main-nav" aria-label="主导航">
+        <a href="/evolution" class="active" data-admin-only>自我进化</a>
+      </nav>
+      <div class="service-state">
+        <span id="service-dot" class="status-dot"></span><span id="service-label">正在连接服务</span>
+      </div>
+    </header>
+    <main class="page management-page evo">
+      <section class="management-heading">
+        <div>
+          <p class="eyebrow">EVOLUTION</p>
+          <h1>自我进化</h1>
+        </div>
+        <div class="actions">
+          <button id="refresh" class="button secondary">刷新</button
+          ><a class="button primary" href="#settings" id="configure">配置学习</a>
+        </div>
+      </section>
+      <nav class="tabs" aria-label="自我进化">
+        <a href="#overview">概览</a><a href="#settings">学习配置</a><a href="#issues">问题分析</a
+        ><a href="#samples">对话样本</a><a href="#jobs">学习任务</a><a href="#library">经验库</a>
+      </nav>
+      <p id="notice" role="status">正在加载进化配置…</p>
+      <section id="overview" hidden>
+        <div id="metrics"></div>
+        <div class="columns">
+          <article>
+            <h2>自动化状态</h2>
+            <div id="automation"></div>
+            <p id="last"></p>
+          </article>
+          <article>
+            <div class="line">
+              <h2>最近任务</h2>
+              <a href="#jobs">全部任务</a>
+            </div>
+            <div id="recent"></div>
+          </article>
+        </div>
+        <article>
+          <div class="line">
+            <h2>独立测试结果</h2>
+            <span>基线与候选经验</span>
+          </div>
+          <div id="comparison"></div>
+        </article>
+      </section>
+      <section id="settings" hidden>
+        <form id="config">
+          <fieldset disabled id="fields">
+            <div class="columns">
+              <div>
+                <article>
+                  <h2>学习范围</h2>
+                  <label>选择助理<select id="assistant"></select></label>
+                  <div class="line"><span>学习模型</span><strong id="model" data-i18n="off"></strong></div>
+                  <label
+                    >分析用户<input
+                      id="search"
+                      placeholder="搜索用户名或邮箱"
+                      autocomplete="off"
+                      type="search"
+                  /></label>
+                  <div id="selected"></div>
+                  <div id="accounts"></div>
+                  <p>只分析所选用户在该助理下的执行记录。修改范围或高消耗阈值后重新统计。</p>
+                </article>
+                <article>
+                  <h2>执行计划</h2>
+                  <div class="pair">
+                    <label>每日执行时间<select id="hour"></select></label>
+                    <label
+                      >同类审核样本阈值<input id="threshold" type="number" min="1" max="1000" required
+                    /></label>
+                    <label>最大学习轮数<input id="rounds" type="number" min="1" max="20" required /></label>
+                    <label
+                      >每日 Token 预算<input id="budget" type="number" min="1" max="100000000" required
+                    /></label>
+                  </div>
+                  <label
+                    >单次高消耗阈值（Token）<input
+                      id="high_cost"
+                      type="number"
+                      min="1"
+                      max="1000000"
+                      required
+                  /></label>
+                  <p><span>服务器时间</span> <time id="server-time"></time></p>
+                </article>
+              </div>
+              <div>
+                <article>
+                  <h2>学习与发布</h2>
+                  <label class="switch"
+                    ><span><b>自动分析</b><small>按日汇总异常，每次最多 100 条，不调用模型。</small></span
+                    ><input type="checkbox" role="switch" id="analysis"
+                  /></label>
+                  <label>已审核任务<select id="job"></select></label>
+                  <p id="job-availability"></p>
+                  <p id="prerequisite" aria-live="polite"></p>
+                  <div id="policy"></div>
+                  <label class="switch"
+                    ><span
+                      ><b>自动学习</b
+                      ><small
+                        >只执行所选任务。开启自动分析时，首次学习需有同一训练题的同类审核样本，最多 8 条。</small
+                      ></span
+                    ><input type="checkbox" role="switch" id="learning"
+                  /></label>
+                  <div class="line">
+                    <span>训练、验证与留出测试</span><span class="tag on">始终开启</span>
+                  </div>
+                  <label class="switch"
+                    ><span><b>自动发布</b><small>须同时满足审核策略和独立测试要求。</small></span
+                    ><input type="checkbox" role="switch" id="publish"
+                  /></label>
+                  <label class="switch"
+                    ><span
+                      ><b>允许退化回退</b
+                      ><small>监控发现退化时按任务策略恢复前版或停用。仅对已授权的操作生效。</small></span
+                    ><input type="checkbox" role="switch" id="rollback"
+                  /></label>
+                </article>
+                <article>
+                  <h2>数据与预算</h2>
+                  <div class="line"><span>今日预留 / 预算</span><strong id="reserved"></strong></div>
+                  <p>使用助理已配置的模型。分析结果用于定位问题，原始对话不会自动加入训练集。</p>
+                  <p>任务启动前按审核策略上限预留额度，已验证或被拒绝的任务不会重复训练。</p>
+                </article>
+              </div>
+            </div>
+            <div class="actions save">
+              <span id="dirty"></span
+              ><button type="button" id="reset" class="button secondary">撤销修改</button
+              ><button class="button primary" type="submit">保存配置</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+      <section id="issues" hidden>
+        <article>
+          <div class="line">
+            <h2>问题分组</h2>
+            <button id="analyze" class="button secondary">立即分析</button>
+          </div>
+          <p>按问题类型和工具调用顺序分组。每次从上次位置继续，追踪链接指向该组最新记录。</p>
+          <p id="cursor"></p>
+          <div id="groups"></div>
+        </article>
+      </section>
+      <section id="samples" hidden>
+        <article id="sample-list">
+          <div class="line">
+            <h2>对话样本</h2>
+            <span id="sample-job"></span>
+          </div>
+          <p>按已保存的助理和用户范围读取最新评价。点赞反映偏好，点踩提示问题，均需结合执行结果复核。</p>
+          <form id="sample-search">
+            <select id="sample-filter" aria-label="筛选样本">
+              <option value="recommended">待复核</option>
+              <option value="failed">执行失败</option>
+              <option value="like">点赞</option>
+              <option value="dislike">点踩</option>
+              <option value="selected">已选样本</option>
+              <option value="approved">已审核</option>
+              <option value="ignored">已忽略</option>
+              <option value="all">全部记录</option>
+            </select>
+            <input type="search" id="sample-query" maxlength="256" placeholder="会话 ID 或运行 ID" /><button
+              class="button secondary"
+            >
+              查询
+            </button>
+          </form>
+          <div id="sample-rows"></div>
+          <div class="line">
+            <button id="sample-prev" class="button secondary">上一页</button><span id="sample-page"></span
+            ><button id="sample-next" class="button secondary">下一页</button>
+          </div>
+        </article>
+        <article id="sample-review" hidden>
+          <div class="line">
+            <h2>上下文复核</h2>
+            <button id="sample-back" class="button secondary">返回列表</button>
+          </div>
+          <div id="sample-content"></div>
+        </article>
+      </section>
+      <section id="jobs" hidden>
+        <article>
+          <div class="line">
+            <h2>学习任务</h2>
+            <span id="activity"></span>
+          </div>
+          <p id="job-note"></p>
+          <div id="task-list"></div>
+        </article>
+      </section>
+      <section id="library" hidden>
+        <article>
+          <div class="line">
+            <h2>经验库</h2>
+            <a href="/services">技能中心</a>
+          </div>
+          <p>查看已登记的经验技能、版本记录及启用状态。通过验证的候选经验在学习任务中发布。</p>
+          <div id="skills"></div>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>

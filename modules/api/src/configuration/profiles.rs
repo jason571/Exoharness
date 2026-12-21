@@ -31,29 +31,26 @@ pub(super) async fn assistant_detail(
     .await
     .map(Json)
 }
-pub(super) async fn user_profile(
+pub(super) async fn user_profiles(
     state: &ConfigurationState,
     principal: &auth::Principal,
-) -> Result<Value, ApiError> {
+) -> Result<crate::identity::choices::PortalAssistants, ApiError> {
     super::assistant_writes::work(state.clone(), |s| s.assistants.refresh()).await?;
     if !state.management
         && let Some(identity) = state.identity.clone()
     {
         let id = principal.id.clone();
-        let assigned =
-            crate::identity::work(identity, move |store| store.user_agent_profile_id(&id)).await?;
-        if let Some(id) = assigned {
-            let profile = state.assistants.public_profile(&id);
-            if !profile.is_null() {
-                return Ok(profile);
-            }
-        }
+        let assistants = state.assistants.clone();
+        return Ok(crate::identity::work(identity, move |store| {
+            crate::identity::choices::for_user(store, &assistants, &id)
+        })
+        .await?);
     }
-    Ok(state.assistants.default_public())
+    Ok(crate::identity::choices::fallback(&state.assistants))
 }
 pub(super) async fn default_assistant(
     State(state): State<ConfigurationState>,
     Extension(principal): Extension<auth::Principal>,
 ) -> Result<Json<Value>, ApiError> {
-    Ok(Json(user_profile(&state, &principal).await?))
+    Ok(Json(user_profiles(&state, &principal).await?.current))
 }

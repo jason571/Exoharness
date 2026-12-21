@@ -12,6 +12,7 @@ const owner='user_f4aa8823baa3553f3e7408a1b49d11fb';
 const escaped='user_escape_fixture';
 let nickname='在水一方 · flyang';
 const queries=[];
+let capabilityReads=0;
 function overview(query) {
   const name=query.get('user')||'';
   queries.push(name);
@@ -27,7 +28,7 @@ const server=createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost');
     if(url.pathname==='/v1/auth/session'){res.setHeader('content-type','application/json');res.end(JSON.stringify({role:'admin',authentication_enabled:true}));}
     else if(url.pathname==='/v1/management/overview'){res.setHeader('content-type','application/json');res.end(JSON.stringify(overview(url.searchParams)));}
-    else if(url.pathname==='/v1/assistant-capabilities'){res.setHeader('content-type','application/json');res.end('[]');}
+    else if(url.pathname==='/v1/assistant-capabilities'){res.setHeader('content-type','application/json');if(++capabilityReads===1)res.statusCode=503;res.end('[]');}
     else {
       const name=url.pathname==='/overview'?'overview.html':url.pathname.startsWith('/assets/')?url.pathname.slice(8):null;
       if(!name)throw new Error('unknown route');
@@ -45,11 +46,19 @@ try {
   assert.ok((await chrome.evaluate('document.querySelector("#overview-usage").innerText')).includes('在水一方 · flyang'));
   assert.ok(!(await chrome.evaluate('document.body.innerText')).includes(owner),'opaque owner ID must not replace known label');
   assert.equal(await chrome.evaluate('!!document.querySelector("#overview-usage img") || !!window.__injected'),false,'labels must be text, not executable markup');
+  await chrome.evaluate("document.querySelector('[data-activity=attention]').click()");
+  assert.ok(!(await chrome.evaluate("document.querySelector('#overview-activity').innerText")).includes("flyang"));
+  await chrome.evaluate("document.querySelector('[data-activity=all]').click()");
+  assert.ok((await chrome.evaluate("document.querySelector('#overview-activity').innerText")).includes("flyang"));
+  await until(()=>chrome.evaluate('document.querySelector("#overview-readiness").textContent.includes("能力检查暂不可用")'),'capability failure leaves activity visible');
   nickname='新的昵称 · flyang';
   await chrome.evaluate('document.querySelector("#overview-refresh").click()');
   await until(()=>chrome.evaluate('document.querySelector("#overview-activity").innerText.includes("新的昵称")'),'refreshed label');
+  await until(()=>chrome.evaluate('document.querySelector("#overview-readiness").textContent.includes("尚未登记能力")'),'refresh recovers capability status');
+  assert.equal(capabilityReads,2);
   await chrome.evaluate('const input=document.querySelector("#overview-user");input.value="flyang";input.dispatchEvent(new Event("input",{bubbles:true}));');
   await until(async()=>queries.includes('flyang')&&await chrome.evaluate('document.querySelector("#overview-status").innerText.includes("flyang")'),'username filter');
+  assert.equal(capabilityReads,2,'typing only requests filtered activity');
   await chrome.evaluate('document.querySelector("#overview-user").value="missing";document.querySelector("#overview-filters").requestSubmit();');
   await until(()=>chrome.evaluate('document.querySelector("#overview-status").innerText.includes("暂无执行记录")'),'empty filtered result');
   await chrome.evaluate('document.querySelector("#overview-user").value="";document.querySelector("#overview-filters").requestSubmit();');

@@ -13,12 +13,23 @@ async fn external_task_id_import_is_rejected_without_execution_or_false_permissi
     let (session, run) = start(&f).await;
     assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
     let rejected = invocation(&f, &session, &run, 3).await;
-    assert_eq!(rejected.state, exoharness_contracts::invocation::InvocationState::RejectedBeforeExecution);
+    assert_eq!(
+        rejected.state,
+        exoharness_contracts::invocation::InvocationState::RejectedBeforeExecution
+    );
     let result = rejected.result.unwrap();
     assert_eq!(result["code_executed"], false);
     assert_eq!(result["_host_input_rejection"], 1);
-    assert!(result["diagnostics"]["message"].as_str().unwrap().contains("external task ID is not an artifact ID"));
-    assert_eq!(invocation(&f, &session, &run, 5).await.result.unwrap()["execution"]["exit_code"], 0);
+    assert!(
+        result["diagnostics"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("external task ID is not an artifact ID")
+    );
+    assert_eq!(
+        invocation(&f, &session, &run, 5).await.result.unwrap()["execution"]["exit_code"],
+        0
+    );
     assert_eq!(f.upstream.requests.lock().unwrap().len(), 6);
     f.tasks.close().await;
     f.sandbox.stop().await.unwrap();
@@ -200,6 +211,9 @@ async fn mixed_ppt_source_is_rejected_then_staged_exactly_and_executed_once_in_r
         assert!(corrected.contains("maxProperties"));
         assert!(corrected.contains("code_executed"));
         assert!(corrected.contains("build_deck.py"));
+        assert!(corrected.contains("Run existing saved files"));
+        assert!(corrected.contains("activate workspace_edit with mode=add"));
+        assert!(corrected.contains("host_input_repair"));
         let run_args: Value = serde_json::from_str(
             requests[4]["messages"].as_array().unwrap().last().unwrap()["content"]
                 .as_str()
@@ -224,6 +238,54 @@ async fn mixed_ppt_source_is_rejected_then_staged_exactly_and_executed_once_in_r
     assert_eq!(delivered.status(), StatusCode::OK);
     let bytes = delivered.into_body().collect().await.unwrap().to_bytes();
     assert!(bytes.starts_with(b"PK") && bytes.len() > 1000);
+    f.tasks.close().await;
+    f.sandbox.stop().await.unwrap();
+    f.server.abort();
+}
+
+#[tokio::test]
+async fn exhausted_mode_corrections_explain_tool_failure_without_dispatching_or_blaming_scope() {
+    let mut replies = vec![
+        tool(
+            "activate_tools",
+            json!({"names":["workspace_create","sandbox_run"]}),
+        ),
+        tool("workspace_create", json!({})),
+    ];
+    for n in 0..3 {
+        replies.push(json!({"fixture_workspace_next":"mixed_sandbox_run", "fixture_workspace_files":{"build_deck.py":format!("print({n})\n")}}));
+    }
+    replies.push(json!({"choices":[{"message":{"role":"assistant","content":"文件生成工具未能执行，尚未生成所需文件。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10}}));
+    let f = fixture(replies, true).await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Failed);
+    let store = f.store.clone();
+    let sid = session.clone();
+    let detail = tokio::task::spawn_blocking(move || {
+        store.conversation_detail("user", &sid, None, 8).unwrap()
+    })
+    .await
+    .unwrap();
+    let response = &detail["turns"][0]["response"];
+    assert_eq!(response["public_notice"]["code"], "tool_call_failed");
+    assert_eq!(response["partial_result"], true);
+    assert_eq!(
+        response["answer"],
+        "文件生成工具未能执行，尚未生成所需文件。"
+    );
+    assert_eq!(response["artifacts"], json!([]));
+    let requests = f.upstream.requests.lock().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert!(requests.last().unwrap().get("tools").is_none());
+    assert!(requests.last().unwrap()["max_tokens"].as_u64().unwrap() <= 1024);
+    assert!(
+        !requests
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("PRIVATE_SOURCE")
+    );
+    drop(requests);
     f.tasks.close().await;
     f.sandbox.stop().await.unwrap();
     f.server.abort();

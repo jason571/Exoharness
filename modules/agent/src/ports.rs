@@ -49,6 +49,16 @@ pub trait Driver: Send {
     ) -> Vec<Tool> {
         self.tools(fallback)
     }
+    /// An adapter can attest that an already proposed operation belongs to
+    /// independent work, rather than to the workflow that just changed stage.
+    /// This never bypasses invocation admission, schemas or authorization.
+    fn independent_pending(
+        &self,
+        _entries: &[exoharness_core::context::JournalEntry],
+        _call: &ToolCall,
+    ) -> bool {
+        false
+    }
     /// Selected executable workflows can strengthen, never clear, a caller's
     /// explicit execution requirement.
     fn requires_execution(&self, requested: bool) -> bool {
@@ -62,6 +72,9 @@ pub trait Driver: Send {
     fn take_model_failure(&mut self) -> Option<crate::FailedModel> {
         None
     }
+    /// Siblings were validated against the same model request. A selection
+    /// with no explicit mode must not invalidate those already loaded names.
+    fn batch_selection(&mut self, _remaining: &[crate::PendingCall]) {}
     /// Check live grant, revision and JSON Schema, then atomically claim this
     /// stable logical key before any external side effect. An existing receipt
     /// is replayed locally; submitted/unknown outcomes must NEVER be resubmitted.

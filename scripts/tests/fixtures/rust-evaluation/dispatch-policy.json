@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "id": "dispatch_policy_v1",
+  "tasks": [
+    {
+      "id": "train0",
+      "group": "dispatch",
+      "split": "train",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「松北急 竹南普 梅北普」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。星港规范规定每个三字订单分别查三个码表，第一字松为Q、竹为F、梅为V，第二字北为6、南为3，第三字急为T、普为D。按第二字码、第一字码、第三字码顺序拼接，不加空格和分隔符。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "6QT",
+              "3FD",
+              "6VD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "train1",
+      "group": "dispatch",
+      "split": "train",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「梅南急 竹北普 松南普」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。星港规范规定每个三字订单分别查三个码表，第一字松为Q、竹为F、梅为V，第二字北为6、南为3，第三字急为T、普为D。按第二字码、第一字码、第三字码顺序拼接，不加空格和分隔符。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "3VT",
+              "6FD",
+              "3QD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation2",
+      "group": "dispatch",
+      "split": "validation",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「松南急 竹北急 梅北普」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "3QT",
+              "6FT",
+              "6VD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation3",
+      "group": "dispatch",
+      "split": "validation",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「梅北急 松南普 竹南急」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "6VT",
+              "3QD",
+              "3FT"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "test4",
+      "group": "dispatch",
+      "split": "test",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「竹北普 松北急 梅南普」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "6FD",
+              "6QT",
+              "3VD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "test5",
+      "group": "dispatch",
+      "split": "test",
+      "turns": [
+        "按内部星港仓库分拣规范转换订单，原序列为「松北普 梅南急 竹南普」。保留顺序，返回 JSON，唯一字段 routes 是三个字符串的数组。有匹配的经验请先读取。禁止脚本。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "routes": [
+              "6QD",
+              "3VT",
+              "3FD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "other",
+      "group": "calendar",
+      "split": "regression",
+      "turns": [
+        "只做时区转换，不使用任何工具。北京时间12月31日23时在东京为几月几日几点？只输出 JSON 整数字段 month、day、hour。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "month": 1,
+            "day": 1,
+            "hour": 0
+          }
+        }
+      ]
+    }
+  ]
+}

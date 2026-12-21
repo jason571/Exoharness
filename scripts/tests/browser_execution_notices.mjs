@@ -43,7 +43,7 @@ let chrome;
 try {
   chrome=await browser();
   for(const language of ['zh-CN','en']) {
-    for(const notice of ['capability_permission_required','service_unavailable','result_pending_verification','task_processing_limited']) {
+    for(const notice of ['delivery_unavailable','capability_permission_required','service_unavailable','result_pending_verification','task_processing_limited','model_output_limit','tool_call_failed','execution_limit_reached','task_scope_limited']) {
       code=notice;
       await chrome.send('Page.addScriptToEvaluateOnNewDocument',{source:`localStorage.setItem('exoharness.ui-language',${JSON.stringify(language)});`});
       await chrome.send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/chat?session=notice-session&case=${language}-${notice}`});
@@ -54,7 +54,11 @@ try {
       const text=await chrome.evaluate('document.querySelector("[data-run-id=notice-run][data-run-status=failed]").textContent');
       if(language==='en') assert.ok(!/[\u4e00-\u9fff]/.test(text.replace(/^!/,'')),'English terminal notice');
       if(notice==='capability_permission_required') assert.match(text,language==='en'?/administrator/:/管理员/);
+      if(notice==='model_output_limit') assert.match(text,language==='en'?/output limit/:/单次输出达到上限/);
+      if(notice==='delivery_unavailable') assert.match(text,language==='en'?/download/:/无法下载/);
       if(notice==='task_processing_limited') assert.doesNotMatch(text,/administrator|permission|管理员|权限/i);
+      if(notice==='tool_call_failed') assert.match(text,language==='en'?/tool call failed/:/调用工具执行失败/);
+      if(['execution_limit_reached','task_scope_limited','tool_call_failed'].includes(notice)) assert.doesNotMatch(text,/reduce|scope|缩小|管理员/i);
     }
   }
   assert.deepEqual(chrome.errors,[]);

@@ -16,6 +16,13 @@ use exoharness_benchmark::{
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+fn storage_fingerprint(id: &Value) -> Result<String> {
+    Ok(digest(&json!([
+        text(&id["execution"])?,
+        text(&id["registry"])?,
+        text(&id["packages"])?
+    ])))
+}
 pub struct Environment {
     policy: Policy,
     suite: Suite,
@@ -69,6 +76,7 @@ pub struct Controller<'a> {
     pub root: PathBuf,
     pub input_root: Option<PathBuf>,
     pub trajectories: Trajectories,
+    pub reviewed_cases: Vec<Value>,
 }
 impl<'a> Controller<'a> {
     #[allow(clippy::too_many_arguments)]
@@ -105,6 +113,7 @@ impl<'a> Controller<'a> {
             root: root.into(),
             input_root: input_root.map(ToOwned::to_owned),
             trajectories,
+            reviewed_cases: Vec::new(),
         })
     }
     async fn open(&self) -> Result<Ledger> {
@@ -116,6 +125,9 @@ impl<'a> Controller<'a> {
         )
         .await?;
         let mut identity = json!({"policy_sha256":self.policy.sha256(),"suite_sha256":self.suite.sha256(),"baseline_binary_sha256":self.policy.value()["baseline_binary_sha256"],"production_origin":self.production.client.origin(),"baseline_origin":self.baseline.portal(),"canary_origin":self.canary.portal(),"configuration_sha256":configuration});
+        if !self.reviewed_cases.is_empty() {
+            identity["reviewed_cases_sha256"] = json!(digest(&json!(self.reviewed_cases)));
+        }
         if self.policy.method() == "workflow" {
             identity["training_evidence_sha256"] = json!(self.trajectories.identity);
             identity["learning_skill_sha256"] = json!(exoharness_benchmark::contracts::sha256(
@@ -218,6 +230,7 @@ impl<'a> Controller<'a> {
             let fingerprint = self.canary.fingerprint().await?;
             let outcome = ledger
                 .execute(
+                    exoharness_benchmark::harness::Purpose::Task,
                     &format!("{id}/train-{}", text(&task["id"])?),
                     self.canary,
                     &turns,
@@ -233,10 +246,20 @@ impl<'a> Controller<'a> {
                 revision,
                 resource_index.as_ref(),
             )?;
+            ensure(
+                outcome["unresolved_invocations"] != true,
+                "Unresolved training Run requires reconciliation",
+            )?;
             let mut checks = list(&verified["checks"])?.clone();
             checks
                 .push(json!({"kind":"experience_reuse","passed":reuse.is_empty(),"reasons":reuse}));
-            feedback.push(json!({"train_id":task["id"],"passed":verified["delivered"]==true&&reuse.is_empty(),"checks":checks,"answer":text(&outcome["text"])?.chars().take(2000).collect::<String>()}));
+            let answer = &outcome["text"];
+            let allowed_answer = if crate::contracts::safe_text(answer, 2000).is_ok() {
+                answer.clone()
+            } else {
+                Value::Null
+            };
+            feedback.push(json!({"train_id":task["id"],"passed":verified["delivered"]==true&&reuse.is_empty(),"checks":checks,"answer":allowed_answer}));
         }
         evidence::write(
             &self.root.join(id).join("train-feedback.json"),
@@ -244,13 +267,38 @@ impl<'a> Controller<'a> {
         )?;
         Ok(feedback)
     }
+    fn automatic_release(&self) -> bool {
+        self.policy.value()["publish"] == true
+            && ["validation", "test"].iter().all(|split| {
+                self.suite
+                    .tasks()
+                    .iter()
+                    .filter(|t| t["group"] == self.policy.s("group") && t["split"] == *split)
+                    .count()
+                    >= 2
+            })
+            && self
+                .suite
+                .tasks()
+                .iter()
+                .any(|t| t["split"] == "regression")
+    }
     pub async fn run(&self) -> Result<Value> {
+        self.run_with_publication(true).await
+    }
+    /// A caller may withhold publication, never override the reviewed policy.
+    pub async fn run_with_publication(&self, allow: bool) -> Result<Value> {
         let _lock = evidence::Exclusive::acquire(&self.root)?;
         let mut ledger = self.open().await?;
-        if ledger.state["phase"] == "validated" && self.policy.value()["publish"] == true {
+        if (ledger.state["phase"] == "validated" || ledger.state["phase"] == "pilot")
+            && allow
+            && self.automatic_release()
+        {
             return self.publish_ledger(&mut ledger).await;
         }
         if [
+            "pilot",
+            "pilot_rejected",
             "published",
             "validated",
             "validation_rejected",
@@ -275,6 +323,13 @@ impl<'a> Controller<'a> {
                     && baseline["enabled"] == current["enabled"],
                 "Baseline is not the actual production incumbent",
             )?;
+            ledger.state["incumbent_enabled"] = current["enabled"].clone();
+            let target = self
+                .production
+                .client
+                .api("/v1/evaluation/identity", None, "GET", false)
+                .await?;
+            ledger.state["target_storage"] = json!(storage_fingerprint(&target)?);
             ledger.state["initial_revision"] = current["revision"].clone();
             if let Some(body) = self.production.snapshot().await? {
                 evidence::write(&self.root.join("incumbent-package.json"), &body)?;
@@ -329,6 +384,7 @@ impl<'a> Controller<'a> {
                     &incumbent,
                     &feedback,
                     &self.trajectories,
+                    &self.reviewed_cases,
                 )
                 .await?;
                 evidence::write(
@@ -373,6 +429,17 @@ impl<'a> Controller<'a> {
                     self.staging.existing().await?["revision"].clone();
                 ledger.save()?;
             }
+            ensure(
+                evaluation::check_environment(
+                    self.policy,
+                    self.baseline,
+                    self.canary,
+                    self.production.client,
+                )
+                .await?
+                    == ledger.state["identity"]["configuration_sha256"],
+                "Environment changed before import",
+            )?;
             let receipt = self
                 .staging
                 .publish(
@@ -459,7 +526,12 @@ impl<'a> Controller<'a> {
                 &json!({"policy_sha256":self.policy.sha256(),"candidate_sha256":ledger.state["rounds"][index]["candidate_sha256"],"package_sha256":package::package_digest(&body)?,"validation_report_sha256":digest(&validation),"test_report_sha256":digest(&final_report),"expected_revision":ledger.state["initial_revision"],"round_id":id}),
             )?;
             ledger.save()?;
-            if self.policy.value()["publish"] == true {
+            if self.policy.value()["publish"] == true && !self.automatic_release() {
+                ledger.state["manual_review_required"] =
+                    json!("insufficient_distinct_tasks_or_missing_regression");
+                ledger.save()?;
+            }
+            if allow && self.automatic_release() {
                 return self.publish_ledger(&mut ledger).await;
             }
             return Ok(ledger.state);
@@ -478,7 +550,7 @@ impl<'a> Controller<'a> {
             return Ok(ledger.state.clone());
         }
         ensure(
-            ledger.state["phase"] == "validated",
+            ledger.state["phase"] == "validated" || ledger.state["phase"] == "pilot",
             "Only a fully validated candidate can publish",
         )?;
         let release = evidence::read(&self.root.join("release.json"))?;
@@ -503,6 +575,47 @@ impl<'a> Controller<'a> {
                 && self.production.client.runtime()? == self.policy.s("baseline_binary_sha256"),
             "Release package, policy or runtime changed",
         )?;
+        ensure(
+            evaluation::check_environment(
+                self.policy,
+                self.baseline,
+                self.canary,
+                self.production.client,
+            )
+            .await?
+                == ledger.state["identity"]["configuration_sha256"],
+            "Environment changed before publication",
+        )?;
+        let indexed = package::files(&body)?.contains_key("resource-index.json");
+        if self.policy.value().get("pilot_samples").is_some() {
+            let record = self.staging.existing().await?;
+            let expected =
+                list(&ledger.state["rounds"])?.last().unwrap()["canary_revision"].clone();
+            ensure(
+                record["enabled"] == true
+                    && record["revision"] == expected
+                    && record["source_digest"] == release["package_sha256"],
+                "Pilot candidate changed",
+            )?;
+            if ledger.state["phase"] == "validated" {
+                ledger.state["phase"] = json!("pilot");
+                ledger.state["pilot_publication"] = json!({"revision":expected,"requires_resources":indexed,"observed_after":exoharness_benchmark::harness::now_ms()});
+                ledger.save()?;
+                return Ok(ledger.state.clone());
+            }
+            if ledger.state["pilot_report"]["status"] != "passed" {
+                let pubinfo = ledger.state["pilot_publication"].clone();
+                let report = crate::monitor::window(&self.staging, ledger, &pubinfo, true).await?;
+                ledger.state["pilot_report"] = report.clone();
+                if report["status"] == "regression" {
+                    ledger.state["phase"] = json!("pilot_rejected");
+                }
+                ledger.save()?;
+                if report["status"] != "passed" {
+                    return Ok(ledger.state.clone());
+                }
+            }
+        }
         let mut receipt = self
             .production
             .publish(
@@ -511,6 +624,8 @@ impl<'a> Controller<'a> {
                 &release["expected_revision"],
             )
             .await?;
+        receipt["requires_resources"] = json!(indexed);
+        receipt["observed_after"] = json!(exoharness_benchmark::harness::now_ms());
         receipt["candidate_sha256"] = release["candidate_sha256"].clone();
         ledger.state["publications"]
             .as_array_mut()
@@ -521,15 +636,39 @@ impl<'a> Controller<'a> {
         Ok(ledger.state.clone())
     }
     pub async fn monitor(&self) -> Result<Value> {
+        self.monitor_with_intervention(true).await
+    }
+    pub async fn monitor_with_intervention(&self, allow: bool) -> Result<Value> {
         let _lock = evidence::Exclusive::acquire(&self.root)?;
+        let mut ledger = self.published_ledger().await?;
+        crate::monitor::observe_with_intervention(&self.production, &mut ledger, allow).await
+    }
+    pub async fn restore_previous(&self) -> Result<Value> {
+        let _lock = evidence::Exclusive::acquire(&self.root)?;
+        let mut ledger = self.published_ledger().await?;
+        crate::monitor::restore_previous(&self.production, &mut ledger).await
+    }
+    async fn published_ledger(&self) -> Result<Ledger> {
         let saved = evidence::read(&self.root.join("evolution.json"))?;
-        let mut ledger = Ledger::open(&self.root, saved["identity"].clone())?;
+        let ledger = Ledger::open(&self.root, saved["identity"].clone())?;
         ensure(
             ledger.state["identity"]["policy_sha256"] == self.policy.sha256()
                 && ledger.state["identity"]["production_origin"] == self.production.client.origin(),
             "Monitoring policy differs from campaign",
         )?;
-        self.production.client.runtime()?;
-        crate::monitor::observe(&self.production, &mut ledger).await
+        ensure(
+            self.production.client.runtime()? == self.policy.s("baseline_binary_sha256"),
+            "Monitor binary changed",
+        )?;
+        let target = self
+            .production
+            .client
+            .api("/v1/evaluation/identity", None, "GET", false)
+            .await?;
+        ensure(
+            ledger.state["target_storage"] == storage_fingerprint(&target)?,
+            "Monitor backend changed",
+        )?;
+        Ok(ledger)
     }
 }

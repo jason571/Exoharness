@@ -37,8 +37,10 @@ impl Ledger {
     pub fn charged(&self) -> Result<u64> {
         campaign::charges(&self.state)
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn execute(
         &mut self,
+        purpose: exoharness_benchmark::harness::Purpose,
         key: &str,
         port: &dyn BenchmarkHarness,
         prompts: &[String],
@@ -46,7 +48,8 @@ impl Ledger {
         options: &Options,
         attachments: &[Value],
     ) -> Result<Value> {
-        campaign::execute_charged(
+        campaign::execute_charged_as(
+            purpose,
             &mut self.state,
             &self.root.join("evolution.json"),
             key,
@@ -75,11 +78,31 @@ pub fn consume_holdout(root: &Path, suite: &Suite, group: &str, candidate: &str)
         let key = digest(
             &json!({"turns":task["turns"],"inputs":task.get("attachments").cloned().unwrap_or(json!([]))}),
         );
-        ensure(
-            state.get(&key).is_none_or(|s| s == candidate),
-            "Held-out input already judged a different candidate",
-        )?;
-        state[&key] = json!(candidate);
+        let prompts: Vec<_> = task["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+                    .replace('ß', "ss")
+            })
+            .collect();
+        let mut keys = vec![key, digest(&json!({"normalized":prompts}))];
+        if let Some(family) = task.get("source_family") {
+            keys.push(digest(&json!({"family":family})))
+        }
+        for key in keys {
+            ensure(
+                state.get(&key).is_none_or(|s| s == candidate),
+                "Held-out input already judged a different candidate",
+            )?;
+            state[&key] = json!(candidate);
+        }
     }
     evidence::write(&path, &state)
 }

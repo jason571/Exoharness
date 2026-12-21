@@ -17,6 +17,15 @@ struct Declaration {
     stages: Vec<Stage>,
     #[serde(default)]
     auto_activate_entry: bool,
+    #[serde(default)]
+    evidence_stage: Option<EvidenceStage>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvidenceStage {
+    reads: usize,
+    sources: Vec<String>,
+    next: Vec<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +69,20 @@ pub(crate) fn compile(
         Some(resolved.into_iter().collect())
     };
     let entry = resolve(&spec.entry_tools)?;
+    let evidence = if let Some(stage) = spec.evidence_stage {
+        let sources = resolve(&stage.sources)?;
+        let next = resolve(&stage.next)?;
+        if !(1..=16).contains(&stage.reads)
+            || !spec.auto_activate_entry
+            || !sources.iter().chain(&next).all(|name| entry.contains(name))
+            || next.iter().any(|name| sources.contains(name))
+        {
+            return None;
+        }
+        json!({"reads":stage.reads,"sources":sources,"next":next})
+    } else {
+        Value::Null
+    };
     let mut headings = Vec::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
@@ -114,5 +137,5 @@ pub(crate) fn compile(
     }
     Some(json!({"version":1,"id":id,"revision":revision,
         "content_sha256":format!("{:x}",Sha256::digest(text.as_bytes())),
-        "entry_tools":entry,"workflow_tools":workflow,"stages":stages,"auto_activate_entry":spec.auto_activate_entry}))
+        "evidence_stage":evidence,"entry_tools":entry,"workflow_tools":workflow,"stages":stages,"auto_activate_entry":spec.auto_activate_entry}))
 }

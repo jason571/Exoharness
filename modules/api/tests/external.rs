@@ -18,12 +18,13 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tower::ServiceExt;
 const VERIFIER: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ1234567890";
+#[path = "unit/external_chat.rs"]
+mod direct_chat;
 #[allow(clippy::too_many_arguments)]
 async fn direct(
     router: &Router,
     app: &Value,
     user: &str,
-    device: Option<&str>,
     method: &str,
     path: &str,
     body: Value,
@@ -51,9 +52,6 @@ async fn direct(
                 "Second"
             },
         );
-    if let Some(device) = device {
-        request = request.header("x-exoharness-device-id", device);
-    }
     if let Some(key) = key {
         request = request.header("idempotency-key", key);
     }
@@ -89,315 +87,237 @@ async fn create_direct_app(f: &support::Fixture, id: &str, required: bool) -> Va
 }
 
 #[tokio::test]
-async fn application_key_direct_calls_keep_users_devices_history_and_admin_search_isolated() {
+async fn user_id_alone_isolates_people_device_identifiers_and_applications() {
     let f = support::fixture().await;
     let upstream = server::Server::new(server::Reply::json(server::answer())).await;
     let (router, tasks, _stop) = external(&f, &upstream).await;
-    let app = create_direct_app(&f, "care", true).await;
+    let app = create_direct_app(&f, "single_id", true).await;
+    assert_eq!(app["application"]["require_device_id"], false);
+    let other = create_direct_app(&f, "other_id", false).await;
     let mut sessions = vec![];
-    for (user, device) in [
-        ("local_one", "watch-a"),
-        ("local_one", "watch-b"),
-        ("local_two", "watch-a"),
-    ] {
-        let (status, result) = direct(
+    for user_id in ["user-001", "watch-001"] {
+        let (status, session) = direct(
             &router,
             &app,
-            user,
-            Some(device),
+            user_id,
             "POST",
             "/v1/external/sessions",
-            json!({"title":device,"device_id":device}),
-            Some(device),
+            json!({"title":"Conversation"}),
+            Some("fixed-conversation"),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
-        sessions.push(result);
+        sessions.push(session);
     }
     assert_ne!(sessions[0]["id"], sessions[1]["id"]);
-    assert_ne!(sessions[0]["id"], sessions[2]["id"]);
-    let (_, me) = direct(
+    let (status, replay) = direct(
         &router,
         &app,
-        "local_one",
-        Some("watch-a"),
-        "GET",
-        "/v1/external/me",
-        Value::Null,
-        None,
-    )
-    .await;
-    let (_, other) = direct(
-        &router,
-        &app,
-        "local_two",
-        Some("watch-a"),
-        "GET",
-        "/v1/external/me",
-        Value::Null,
-        None,
-    )
-    .await;
-    assert_ne!(me["account"]["id"], other["account"]["id"]);
-    let sid = sessions[0]["id"].as_str().unwrap();
-    assert_eq!(
-        direct(
-            &router,
-            &app,
-            "local_one",
-            Some("watch-b"),
-            "GET",
-            &format!("/v1/external/sessions/{sid}"),
-            Value::Null,
-            None
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        direct(
-            &router,
-            &app,
-            "local_two",
-            Some("watch-a"),
-            "GET",
-            &format!("/v1/external/sessions/{sid}"),
-            Value::Null,
-            None
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND
-    );
-    let (status, run) = direct(
-        &router,
-        &app,
-        "local_one",
-        Some("watch-a"),
+        "watch-001",
         "POST",
-        &format!("/v1/external/sessions/{sid}/turns"),
-        json!({"prompt":"Private app-key conversation"}),
-        None,
+        "/v1/external/sessions",
+        json!({"title":"Conversation"}),
+        Some("fixed-conversation"),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    for _ in 0..100 {
-        let store = f.admin_state.execution.0.clone();
-        let owner = me["account"]["id"].as_str().unwrap().to_owned();
-        let run = run["run_id"].as_str().unwrap().to_owned();
-        if tokio::task::spawn_blocking(move || {
-            store.owned_run(&owner, &run).unwrap().state
-                == exoharness_storage_postgres::RunState::Succeeded
-        })
-        .await
-        .unwrap()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let (admin, csrf) = support::admin_login(&f).await;
-    let list = support::request(
-        &f.admin,
-        9797,
-        "GET",
-        "/v1/management/external-conversations?user=flyang",
-        Value::Null,
-        Some(&admin),
-        None,
-    )
-    .await;
-    assert_eq!(list.status, StatusCode::OK);
-    assert_eq!(list.body["total"], 2);
-    let list = support::request(
-        &f.admin,
-        9797,
-        "GET",
-        "/v1/management/external-conversations?q=local_two",
-        Value::Null,
-        Some(&admin),
-        None,
-    )
-    .await;
-    assert_eq!(list.body["total"], 1);
-    assert_eq!(list.body["sessions"][0]["external_user_id"], "local_two");
-    let detail = support::request(
-        &f.admin,
-        9797,
-        "GET",
-        &format!("/v1/management/external-applications/care/sessions/{sid}"),
-        Value::Null,
-        Some(&admin),
-        None,
-    )
-    .await;
-    assert_eq!(detail.body["turns"][0]["answer"], "OK");
-    assert_eq!(detail.body["external"]["turn_count"], 1);
-    assert_eq!(detail.body["external"]["device_id"], "watch-a");
+    assert_eq!(replay["id"], sessions[1]["id"]);
+    let sid = sessions[1]["id"].as_str().unwrap();
+    let path = format!("/v1/external/sessions/{sid}");
     assert_eq!(
-        support::request(
-            &f.admin,
-            9797,
-            "GET",
-            "/v1/management/external-conversations?limit=11",
-            Value::Null,
-            Some(&admin),
-            None
-        )
-        .await
-        .status,
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        support::request(
-            &f.admin,
-            9797,
-            "GET",
-            "/v1/management/external-conversations",
-            Value::Null,
-            None,
-            None
-        )
-        .await
-        .status,
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        support::request(
-            &f.admin,
-            9797,
-            "GET",
-            &format!("/v1/management/external-applications/other/sessions/{sid}"),
-            Value::Null,
-            Some(&admin),
-            None
-        )
-        .await
-        .status,
+        direct(&router, &app, "user-001", "GET", &path, Value::Null, None)
+            .await
+            .0,
         StatusCode::NOT_FOUND
-    );
-    assert!(!csrf.is_empty());
-    assert_eq!(upstream.count(), 1);
-    tasks.close().await;
-}
-
-#[tokio::test]
-async fn device_requirement_applies_only_to_configured_apps_and_legacy_unbound_turns_never_execute()
-{
-    let f = support::fixture().await;
-    let upstream = server::Server::new(server::Reply::json(server::answer())).await;
-    let (router, tasks, _stop) = external(&f, &upstream).await;
-    let app = create_direct_app(&f, "care", true).await;
-    let other = create_direct_app(&f, "plain", false).await;
-    assert_eq!(
-        direct(
-            &router,
-            &app,
-            "local_one",
-            None,
-            "POST",
-            "/v1/external/sessions",
-            json!({}),
-            Some("missing")
-        )
-        .await
-        .0,
-        StatusCode::BAD_REQUEST
     );
     assert_eq!(
         direct(
             &router,
             &other,
-            "local_one",
-            None,
-            "POST",
-            "/v1/external/sessions",
-            json!({}),
-            Some("ordinary-app")
+            "watch-001",
+            "GET",
+            &path,
+            Value::Null,
+            None
         )
         .await
         .0,
-        StatusCode::CREATED
+        StatusCode::NOT_FOUND
     );
-    let (_, me) = direct(
+    let (_, person) = direct(
         &router,
         &app,
-        "local_one",
-        Some("watch"),
+        "user-001",
         "GET",
         "/v1/external/me",
         Value::Null,
         None,
     )
     .await;
-    let store = f.admin_state.execution.0.clone();
-    let user = me["account"]["id"].as_str().unwrap().to_owned();
-    let old = tokio::task::spawn_blocking(move || {
-        store
-            .create_external_session(exoharness_storage_postgres::ExternalSessionRequest {
-                owner: &user,
-                client_id: "care",
-                request_key: "legacy",
-                title: Some("Old"),
-                profile: &json!({"id":"coder"}),
-            })
-            .unwrap()
-    })
-    .await
-    .unwrap();
-    let id = old["id"].as_str().unwrap();
-    assert_eq!(
-        direct(
-            &router,
-            &app,
-            "local_one",
-            Some("watch"),
-            "POST",
-            &format!("/v1/external/sessions/{id}/turns"),
-            json!({"prompt":"Must not execute"}),
-            None
-        )
+    let (_, device) = direct(
+        &router,
+        &app,
+        "watch-001",
+        "GET",
+        "/v1/external/me",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_ne!(person["account"]["id"], device["account"]["id"]);
+    let (status, run) = direct(
+        &router,
+        &app,
+        "watch-001",
+        "POST",
+        &format!("{path}/turns"),
+        json!({"prompt":"A conversation using only User_Id"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let owner = device["account"]["id"].as_str().unwrap().to_owned();
+    let rid = run["run_id"].as_str().unwrap().to_owned();
+    let mut finished = false;
+    for _ in 0..100 {
+        let store = f.admin_state.execution.0.clone();
+        let owner = owner.clone();
+        let rid = rid.clone();
+        if tokio::task::spawn_blocking(move || {
+            store.owned_run(&owner, &rid).unwrap().state
+                == exoharness_storage_postgres::RunState::Succeeded
+        })
         .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
+        .unwrap()
+        {
+            finished = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(finished);
+    let (_, history) = direct(&router, &app, "watch-001", "GET", &path, Value::Null, None).await;
+    assert_eq!(history["turns"][0]["answer"], "OK");
+    let (status,token)=raw(&router,"","POST","/v1/external/token",json!({"grant_type":"app_user","client_id":"single_id","client_secret":app["client_secret"],"user_id":"watch-001"}),None).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        direct(
+        raw(
             &router,
-            &app,
-            "local_one",
-            Some("watch"),
-            "PUT",
-            &format!("/v1/external/sessions/{id}/device"),
-            json!({"device_id":"watch"}),
+            token["access_token"].as_str().unwrap(),
+            "GET",
+            &path,
+            Value::Null,
             None
         )
         .await
         .0,
         StatusCode::OK
     );
+    let (admin, _csrf) = support::admin_login(&f).await;
+    let list = support::request(
+        &f.admin,
+        9797,
+        "GET",
+        "/v1/management/external-conversations?client_id=single_id&user=watch-001",
+        Value::Null,
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.body["total"], 1);
+    assert_eq!(list.body["sessions"][0]["external_user_id"], "watch-001");
+    assert_eq!(upstream.count(), 1);
+    tasks.close().await;
+}
+
+#[tokio::test]
+async fn removed_device_fields_are_rejected_and_user_id_is_required() {
+    let f = support::fixture().await;
+    let upstream = server::Server::new(server::Reply::json(server::answer())).await;
+    let (router, tasks, _stop) = external(&f, &upstream).await;
+    let app = create_direct_app(&f, "only_user_id", true).await;
+    let (status, session) = direct(
+        &router,
+        &app,
+        "watch-001",
+        "POST",
+        "/v1/external/sessions",
+        json!({"title":"One identity"}),
+        Some("fixed"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         direct(
             &router,
             &app,
-            "local_one",
-            Some("watch"),
+            "watch-001",
+            "POST",
+            "/v1/external/sessions",
+            json!({"device_id":"watch-001"}),
+            Some("retired-body")
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        direct(
+            &router,
+            &app,
+            "watch-001",
             "PUT",
-            &format!("/v1/external/sessions/{id}/device"),
-            json!({"device_id":"other"}),
+            &format!(
+                "/v1/external/sessions/{}/device",
+                session["id"].as_str().unwrap()
+            ),
+            json!({"device_id":"watch-001"}),
             None
         )
         .await
         .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
-    let(status,token)=raw(&router,"","POST","/v1/external/token",json!({"client_id":"care","client_secret":app["client_secret"],"grant_type":"app_user","external_user_id":"local_one","display_name":"flyang","device_id":"watch"}),None).await;
+    assert_eq!(
+        direct(
+            &router,
+            &app,
+            "",
+            "GET",
+            "/v1/external/me",
+            Value::Null,
+            None
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let request = Request::builder()
+        .method("GET")
+        .uri("/v1/external/me")
+        .header("host", "127.0.0.1:9798")
+        .header(
+            "authorization",
+            format!("Bearer {}", app["client_secret"].as_str().unwrap()),
+        )
+        .header("x-exoharness-client-id", "only_user_id")
+        .header("x-exoharness-device-id", "watch-001")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (status,_)=raw(&router,"","POST","/v1/external/token",json!({"grant_type":"app_user","client_id":"only_user_id","client_secret":app["client_secret"],"user_id":"watch-001","device_id":"watch-001"}),None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status,token)=raw(&router,"","POST","/v1/external/token",json!({"grant_type":"app_user","client_id":"only_user_id","client_secret":app["client_secret"],"external_user_id":"watch-001"}),None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(token["access_token"].as_str().is_some());
     assert_eq!(upstream.count(), 0);
     tasks.close().await;
 }
+
 async fn external(
     f: &support::Fixture,
     upstream: &server::Server,
@@ -622,7 +542,7 @@ async fn revoked_grant_cannot_start_a_queued_run_or_spend_another_model_request(
     tasks.close().await;
 }
 #[tokio::test]
-async fn two_devices_use_distinct_sessions_under_one_user_and_applications_are_isolated() {
+async fn multiple_sessions_under_one_user_and_applications_are_isolated() {
     let f = support::fixture().await;
     let (user, cookie, csrf) = support::register(&f).await;
     let upstream = server::Server::new(server::Reply::json(server::answer())).await;
@@ -1009,10 +929,9 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
         &router,
         &app,
         "registered-user",
-        Some("watch-a"),
         "POST",
         "/v1/external/sessions",
-        json!({"title":"Private app history","device_id":"watch-a"}),
+        json!({"title":"Private app history"}),
         Some("conversation"),
     )
     .await;
@@ -1024,7 +943,6 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
         &router,
         &app,
         "registered-user",
-        Some("watch-a"),
         "POST",
         &format!("/v1/external/sessions/{sid}/turns"),
         json!({"prompt":"A preserved request"}),
@@ -1036,7 +954,6 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
         &router,
         &app,
         "registered-user",
-        Some("watch-a"),
         "GET",
         "/v1/external/me",
         Value::Null,
@@ -1140,7 +1057,6 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
             &router,
             &app,
             "registered-user",
-            Some("watch-a"),
             "GET",
             "/v1/external/me",
             Value::Null,
@@ -1183,7 +1099,6 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
             &router,
             &app,
             "registered-user",
-            Some("watch-a"),
             "GET",
             "/v1/external/me",
             Value::Null,
@@ -1231,7 +1146,7 @@ async fn private_assistant_can_run_for_assigned_application_and_deletion_preserv
     assert_eq!(history.status, StatusCode::OK);
     assert_eq!(history.body["turns"][0]["prompt"], "A preserved request");
     assert_eq!(history.body["turns"][0]["answer"], "OK");
-    assert_eq!(history.body["external"]["device_id"], "watch-a");
+    assert_eq!(history.body["external"]["external_user_id"], "registered-user");
     let store = f.store.clone();
     let user = owner.clone();
     assert!(
@@ -1285,7 +1200,7 @@ async fn editing_application_changes_name_and_private_assistant_without_rotating
     assert_eq!(reply.body["application"]["name"], "Updated application");
     assert_eq!(reply.body["application"]["assistant_id"], "private");
     assert_eq!(reply.body["application"]["access_ttl_seconds"], 600);
-    assert_eq!(reply.body["application"]["require_device_id"], true);
+    assert_eq!(reply.body["application"]["require_device_id"], false);
     assert_eq!(reply.body["client_secret"], "");
     assert_eq!(reply.body["application"]["revision"], 2);
     assert_eq!(
@@ -1317,7 +1232,6 @@ async fn editing_application_changes_name_and_private_assistant_without_rotating
         &router,
         &a,
         "user",
-        Some("watch"),
         "GET",
         "/v1/external/me",
         Value::Null,
@@ -1330,7 +1244,6 @@ async fn editing_application_changes_name_and_private_assistant_without_rotating
         &router,
         &b,
         "user",
-        None,
         "GET",
         "/v1/external/me",
         Value::Null,
@@ -1373,7 +1286,6 @@ async fn editing_application_changes_name_and_private_assistant_without_rotating
             &router,
             &b,
             "user",
-            None,
             "GET",
             "/v1/external/me",
             Value::Null,

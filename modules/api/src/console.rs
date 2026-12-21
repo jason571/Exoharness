@@ -35,6 +35,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/external-applications", get(management_page))
         .route("/external-conversations", get(management_page))
         .route("/knowledge", get(management_page))
+        .route("/evolution", get(management_page))
         .route("/trace", get(management_page))
         .route("/audit", get(management_page))
         .route("/security", get(management_page))
@@ -135,6 +136,7 @@ async fn management_page(
         "/external-applications" => include_str!("../../../web/external-applications.html"),
         "/external-conversations" => include_str!("../../../web/external-conversations.html"),
         "/knowledge" => include_str!("../../../web/knowledge.html"),
+        "/evolution" => include_str!("../../../web/evolution.html"),
         "/trace" => include_str!("../../../web/trace.html"),
         "/audit" => include_str!("../../../web/audit.html"),
         "/security" => include_str!("../../../web/security.html"),
@@ -168,7 +170,12 @@ async fn portal_settings(State(state): State<ApiState>, headers: HeaderMap) -> R
     )
     .await
 }
-async fn asset(Path(name): Path<String>) -> Response {
+mod static_assets;
+
+async fn asset(Path(name): Path<String>, headers: HeaderMap) -> Response {
+    if let Some(response) = static_assets::serve(&name, &headers) {
+        return response;
+    }
     let (kind, content) = match name.as_str() {
         "external-applications.js" => (
             "text/javascript; charset=utf-8",
@@ -185,26 +192,6 @@ async fn asset(Path(name): Path<String>) -> Response {
         "carenest-assistant.json" => (
             "application/json; charset=utf-8",
             include_str!("../../../web/carenest-assistant.json"),
-        ),
-        "i18n.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/i18n.js"),
-        ),
-        "styles.css" => (
-            "text/css; charset=utf-8",
-            include_str!("../../../web/styles.css"),
-        ),
-        "management.css" => (
-            "text/css; charset=utf-8",
-            include_str!("../../../web/management.css"),
-        ),
-        "management-theme.css" => (
-            "text/css; charset=utf-8",
-            include_str!("../../../web/management-theme.css"),
-        ),
-        "management-theme.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/management-theme.js"),
         ),
         "login.js" => (
             "text/javascript; charset=utf-8",
@@ -226,22 +213,6 @@ async fn asset(Path(name): Path<String>) -> Response {
             "text/javascript; charset=utf-8",
             include_str!("../../../web/portal-reset-password.js"),
         ),
-        "portal-auth.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/portal-auth.js"),
-        ),
-        "portal-theme.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/portal-theme.js"),
-        ),
-        "portal-settings.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/portal-settings.js"),
-        ),
-        "auth.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/auth.js"),
-        ),
         "overview.js" => (
             "text/javascript; charset=utf-8",
             include_str!("../../../web/overview.js"),
@@ -253,14 +224,6 @@ async fn asset(Path(name): Path<String>) -> Response {
         "imports.js" => (
             "text/javascript; charset=utf-8",
             include_str!("../../../web/imports.js"),
-        ),
-        "models.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/models.js"),
-        ),
-        "agents.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/agents.js"),
         ),
         "knowledge.js" => (
             "text/javascript; charset=utf-8",
@@ -277,14 +240,6 @@ async fn asset(Path(name): Path<String>) -> Response {
         "security.js" => (
             "text/javascript; charset=utf-8",
             include_str!("../../../web/security.js"),
-        ),
-        "users.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/users.js"),
-        ),
-        "chat.js" => (
-            "text/javascript; charset=utf-8",
-            include_str!("../../../web/chat.js"),
         ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

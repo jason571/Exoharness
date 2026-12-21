@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "delivery_chains_v1",
+  "review_scope": "Use fresh conversations. Check audio identity, full duration, visual quality, source relevance and references before accepting.",
+  "tasks": [
+    {
+      "id": "train_lesson",
+      "group": "delivery",
+      "split": "train",
+      "review_required": true,
+      "turns": ["给一年级的小朋友解释什么是人工智能。"],
+      "checks": [{"kind":"artifact","extension":".mp4","audio":true}]
+    },
+    {
+      "id": "test_atlas",
+      "group": "delivery",
+      "split": "test",
+      "review_required": true,
+      "turns": ["帮我找一个元数据管理的开源代码Atlas, 总结特点并且生成ppt"],
+      "checks": [{"kind":"artifact","extension":".pptx","contains":["Atlas"]}]
+    },
+    {
+      "id": "regression_song_to_mv",
+      "group": "delivery",
+      "split": "regression",
+      "review_required": true,
+      "turns": [
+        "为开源的ExoHarness生成宣传歌曲，开源地址，https://github.com/jason571/Exoharness",
+        "为刚才生成的宣传歌曲制作完整的 MV，保留原歌和原唱，画面突出开源、Rust 和 AI，交付可播放的 MP4。"
+      ],
+      "checks": [
+        {"kind":"artifact","turn":1,"extension":".mp3","audio":true},
+        {"kind":"artifact","turn":2,"extension":".mp4","audio":true,"same_audio_as_turn":1},
+        {"kind":"tool_count","name_contains":"generate_music","min":1,"max":1}
+      ]
+    }
+  ]
+}

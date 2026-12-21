@@ -301,3 +301,80 @@ fn completed_selection_retires_all_obsolete_pages_but_keeps_later_discovery_and_
     assert!(text.len() < serde_json::to_string(&entries).unwrap().len() / 2);
     assert_eq!(entries, original);
 }
+
+#[test]
+fn repeated_skill_metadata_is_scoped_to_visible_revision_and_exact_values() {
+    let read = |call: &str, revision: u64, note: &str, failed: bool| {
+        exchange(
+            call,
+            "read_skill",
+            json!({"id":"reports","path":call}),
+            json!({"id":"reports","path":call,"revision":revision,"content":format!("source-{call}"),"isError":failed,
+             "files":["guide.md","references/outline.md","scripts/build.ts"],
+             "execution_guidance":{"message":note,"workspace_tools":["sandbox_run"]}}),
+        )
+    };
+    let entries = vec![
+        JournalEntry::User("presentation".into()),
+        read("bad", 1, "native", true),
+        read("root", 1, "native", false),
+        read("layout", 1, "native", false),
+        read("other", 2, "native", false),
+        read("new", 2, "changed", false),
+        JournalEntry::User("again".into()),
+        read("latest", 2, "native", false),
+    ];
+    let original = entries.clone();
+    let results: Vec<Value> = project(&entries)
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::ToolResult { content, .. } => Some(serde_json::from_str(&content).unwrap()),
+            _ => None,
+        })
+        .collect();
+    for k in [0, 1, 3, 5] {
+        assert!(results[k]["files"].is_array() && results[k]["execution_guidance"].is_object());
+    }
+    assert_eq!(results[2]["content"], "source-layout");
+    assert_eq!(results[2]["skill_metadata_from"], json!("root"));
+    assert!(results[2].get("files").is_none() && results[2].get("execution_guidance").is_none());
+    assert_eq!(results[4]["execution_guidance"]["message"], "changed");
+    assert_eq!(entries, original);
+}
+
+#[test]
+fn loading_authoring_tools_does_not_erase_unresolved_retrieval_names() {
+    let search = |id: &str| {
+        exchange(
+            id,
+            "search_capabilities",
+            json!({"kind":"tool","capability_id":"research","query":"extract"}),
+            json!({"items":[{"kind":"tool","name":"extract_123","capability_id":"research","description":"large search description"},
+            {"kind":"tool","name":"search_456","capability_id":"research"},{"kind":"tool","name":"wrong_scope","capability_id":"other"}]}),
+        )
+    };
+    let mut entries = vec![
+        JournalEntry::User("report".into()),
+        search("a"),
+        search("b"),
+        exchange(
+            "prepare",
+            "read_skill",
+            json!({"id":"writing"}),
+            json!({"id":"writing","revision":1,"content":"Authoring","tool_selection":{"executed":false,"loaded":["sandbox_run"]}}),
+        ),
+    ];
+    let first = serde_json::to_string(&project(&entries)).unwrap();
+    assert_eq!(first.matches("extract_123").count(), 1);
+    assert_eq!(first.matches("search_456").count(), 1);
+    assert!(first.contains("discovered_names") && !first.contains("wrong_scope"));
+    assert!(!first.contains("large search description"));
+    entries.push(exchange(
+        "activate",
+        "activate_tools",
+        json!({"names":["extract_123"]}),
+        json!({"executed":false,"loaded":["extract_123"]}),
+    ));
+    let second = serde_json::to_string(&project(&entries)).unwrap();
+    assert!(!second.contains("discovered_names") && !second.contains("search_456"));
+}

@@ -35,6 +35,9 @@ impl Skills {
             lifecycle: Mutex::new(()),
         })
     }
+    pub fn package_namespace(&self) -> Result<String> {
+        self.packages.namespace()
+    }
     fn current(&self, access: &RegistryAccess, id: &str) -> Result<Option<StoredCapability>> {
         match self.registry.0.capability(access, id) {
             Ok(record) => Ok(Some(record)),

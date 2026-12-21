@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "id": "presentation_cost_v1",
+  "review_scope": "Known prompts for regression. Verify exact source repositories, examples, diagram connections and rendered text manually. Require every attempt to pass independently.",
+  "tasks": [
+    {
+      "id": "engineering",
+      "group": "presentation",
+      "split": "train",
+      "review_required": true,
+      "turns": [
+        "为开源项目 ExoHarness 做一份中文技术分享 PPT，项目地址 https://github.com/jason571/Exoharness 。面向工程团队，讲清楚它解决什么问题、核心架构、工具和 MCP 与 Skills 如何协作、沙盒和权限边界、上下文与 Token 成本、失败恢复，最后用一个真实的任务示例串起执行流程。包含一张架构图和一张流程图，附来源，约 8 到 12 页，交付可编辑的 PPTX。"
+      ],
+      "checks": [
+        {
+          "kind": "artifact",
+          "extension": ".pptx",
+          "contains": [
+            "ExoHarness",
+            "MCP",
+            "Skill",
+            "沙盒",
+            "权限",
+            "上下文",
+            "Token",
+            "恢复"
+          ]
+        },
+        {
+          "kind": "run_cost",
+          "max_tokens": 80000,
+          "max_requests": 7
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "search_capabilities",
+          "max": 1
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "mcp_tavily_",
+          "min": 1,
+          "max": 2
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "sandbox_run",
+          "min": 1,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "id": "atlas",
+      "group": "presentation",
+      "split": "test",
+      "review_required": true,
+      "turns": [
+        "帮我找一个元数据管理的开源代码Atlas, 总结特点并且生成ppt"
+      ],
+      "checks": [
+        {
+          "kind": "artifact",
+          "extension": ".pptx",
+          "contains": [
+            "Atlas",
+            "类型",
+            "血缘",
+            "分类"
+          ]
+        },
+        {
+          "kind": "run_cost",
+          "max_tokens": 83888,
+          "max_requests": 7
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "search_capabilities",
+          "max": 1
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "mcp_tavily_",
+          "min": 1,
+          "max": 2
+        },
+        {
+          "kind": "tool_count",
+          "name_contains": "sandbox_run",
+          "min": 1,
+          "max": 1
+        }
+      ]
+    }
+  ]
+}

@@ -71,12 +71,15 @@ async fn unchanged_incomplete_selection_stops_without_repeat_dispatch_or_mcp_exe
     assert_eq!(terminal(&f, &run).await, RunState::Failed);
     {
         let requests = f.upstream.requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         assert!(
             requests
                 .iter()
+                .take(2)
                 .all(|r| r["tools"].as_array().unwrap().len() == 3)
         );
+        assert!(requests[2].get("tools").is_none());
+        assert!(requests[2]["max_tokens"].as_u64().unwrap() <= 1024);
     }
     assert_eq!(
         remote

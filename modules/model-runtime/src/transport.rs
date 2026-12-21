@@ -22,18 +22,24 @@ pub(crate) fn client() -> Result<Client> {
         .build()
         .map_err(|_| ModelError::new(ErrorKind::Configuration))
 }
-pub(crate) async fn send(client: &Client, request: WireRequest, limit: usize) -> Result<Value> {
-    let bytes = serde_json::to_vec(&request.body)
+/// Use identical request encoding for SSE and buffered completions.
+/// reqwest sets the multipart boundary and streams each open file.
+pub(crate) fn chat_request(client: &Client, wire: WireRequest) -> Result<reqwest::RequestBuilder> {
+    let request = client.post(wire.url).headers(wire.headers);
+    if wire.files.is_empty() {
+        return Ok(request.json(&wire.body));
+    }
+    let payload = serde_json::to_string(&wire.body)
         .map_err(|_| ModelError::new(ErrorKind::InvalidRequest))?;
-    let response = checked(
-        client
-            .post(request.url)
-            .headers(request.headers)
-            .header("content-type", "application/json")
-            .header("accept", "application/json")
-            .body(bytes),
-    )
-    .await?;
+    let mut form = reqwest::multipart::Form::new().text("request", payload);
+    for (name, part) in wire.files {
+        form = form.part(name, part);
+    }
+    Ok(request.multipart(form))
+}
+
+pub(crate) async fn send(client: &Client, request: WireRequest, limit: usize) -> Result<Value> {
+    let response = checked(chat_request(client, request)?.header("accept", "application/json")).await?;
     json_response(response, limit).await
 }
 pub(crate) async fn checked(request: reqwest::RequestBuilder) -> Result<Response> {
@@ -76,7 +82,7 @@ pub(crate) fn transport(error: reqwest::Error) -> ModelError {
         ErrorKind::Transport
     })
 }
-async fn read(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn read(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     if response.content_length().is_some_and(|v| v > limit as u64) {
         return Err(ModelError::new(ErrorKind::OutputLimit));
     }

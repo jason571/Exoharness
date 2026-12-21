@@ -19,6 +19,32 @@ pub struct PendingMcpTask {
 }
 
 impl PostgresStore {
+    /// Select only a submitted call with a durable background handle for this run.
+    /// Callers must still verify the receipt before continuing work.
+    pub fn pending_mcp_invocation(
+        &self,
+        owner: &str,
+        session: &str,
+        run: &str,
+    ) -> Result<Option<String>> {
+        let mut conn = self.connection()?;
+        let mut tx = conn.transaction()?;
+        crate::journal::lock_session(&mut tx, owner, session)?;
+        crate::runs::read_run(&mut tx, session, run)?;
+        let row = tx.query_opt(
+            "SELECT i.id FROM execution_invocations i
+             WHERE i.latest_run_id=$1 AND i.status='submitted' AND EXISTS (
+                SELECT 1 FROM execution_events e WHERE e.run_id=$1 AND e.event_type='pro_chat'
+                  AND e.payload_json::jsonb #>> '{event,data,payload,type}'='mcp_background_task'
+                  AND e.payload_json::jsonb #>> '{event,data,payload,tool_call_id}'=i.id
+                  AND e.payload_json::jsonb #>> '{event,data,payload,capability_id}'=i.capability_id
+             ) ORDER BY i.id LIMIT 1",
+            &[&run],
+        )?;
+        tx.commit()?;
+        Ok(row.map(|item| item.get(0)))
+    }
+
     /// Trusted host-only enumeration, not a user-facing conversation API.
     /// Keyset paging bounds work and lets unavailable jobs yield to other jobs.
     pub fn pending_mcp_tasks(&self, after: &str, limit: usize) -> Result<Vec<PendingMcpTask>> {

@@ -86,6 +86,31 @@ pub async fn execute_charged(
     inputs: &[Value],
     options: &Options,
 ) -> Result<Value> {
+    execute_charged_as(
+        crate::harness::Purpose::Task,
+        state,
+        path,
+        key,
+        port,
+        turns,
+        fingerprint,
+        inputs,
+        options,
+    )
+    .await
+}
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_charged_as(
+    purpose: crate::harness::Purpose,
+    state: &mut Value,
+    path: &Path,
+    key: &str,
+    port: &dyn BenchmarkHarness,
+    turns: &[String],
+    fingerprint: &str,
+    inputs: &[Value],
+    options: &Options,
+) -> Result<Value> {
     let reservation = options
         .run_reservation
         .checked_mul(turns.len() as u64)
@@ -101,11 +126,12 @@ pub async fn execute_charged(
         evidence::write(path, state)?;
     }
     let result = port
-        .execute(
+        .execute_as(
             &path.parent().expect("ledger parent").join(key),
             turns,
             fingerprint,
             inputs,
+            purpose,
         )
         .await?;
     if let Some(tokens) = result["tokens"].as_u64() {
@@ -130,6 +156,7 @@ fn row(outcome: &Value, task: &Value, key: &str, mode: &str, attempt: u64) -> Va
         "state",
         "runtime_fingerprint",
         "runtime_drift",
+        "unresolved_invocations",
         "model_bindings",
     ] {
         row[k] = outcome[k].clone();
@@ -232,7 +259,8 @@ pub async fn run(
             )?;
             Some(experience)
         } else {
-            let result = execute_charged(
+            let result = execute_charged_as(
+                crate::harness::Purpose::Learner,
                 &mut state,
                 &statepath,
                 "learner",

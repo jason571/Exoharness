@@ -163,7 +163,7 @@ async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise
 }
 
 function avatarUrl(avatar?: AgentAvatar | null): string | null {
-  return avatar?.asset_id ? `/v1/agent-assets/${encodeURIComponent(avatar.asset_id)}` : null;
+  return avatar?.asset_id ? `/v1/agent-assets/${encodeURIComponent(avatar.asset_id)}?preview=1` : null;
 }
 
 function setAvatar(target: HTMLElement, avatar: AgentAvatar | null, text: string, source?: string | null): void {
@@ -172,9 +172,12 @@ function setAvatar(target: HTMLElement, avatar: AgentAvatar | null, text: string
   const url = source || avatarUrl(avatar);
   if (url) {
     const image = element("img");
+    image.decoding = "async";
+    if (target.classList.contains("agent-list-avatar")) image.loading = "lazy";
     image.src = url;
     image.alt = "智能助理头像预览";
     image.addEventListener("error", () => {
+      if (image.parentElement !== target) return;
       target.classList.remove("has-image");
       target.textContent = text || "AI";
     }, { once: true });
@@ -191,6 +194,7 @@ function clearPreviewUrl(): void {
 }
 
 function updateAvatarPreview(): void {
+  $<HTMLButtonElement>("#remove-agent-avatar").disabled = !state.avatar && !state.pendingAvatar;
   setAvatar(
     $("#agent-avatar-preview"),
     state.avatar,
@@ -363,7 +367,7 @@ function renderProfiles(): void {
   $("#default-agent-summary").dataset.i18n = currentDefault ? "off" : "on";
   $("#default-agent-summary").textContent = currentDefault?.display_name || "尚未设置";
   if (!state.profiles.length) {
-    list.append(element("p", "settings-empty", "还没有智能助理。左侧填写后保存即可创建。"));
+    list.append(element("p", "settings-empty", "还没有智能助理。填写表单后保存即可创建。"));
     return;
   }
   for (const profile of state.profiles) {
@@ -423,8 +427,7 @@ function populateForm(profile: AgentProfileDetail): void {
   $<HTMLInputElement>("#agent-default").checked = profile.is_default;
   $<HTMLInputElement>("#agent-default").disabled = profile.is_default;
   $("#agent-form-title").textContent = `修改智能助理 · ${profile.display_name}`;
-  $("#agent-avatar-upload-label").textContent = "更换头像";
-  $("#save-agent-profile").textContent = `更新当前助理 · ${profile.display_name}`;
+  $("#save-agent-profile").textContent = "保存修改";
   state.skillSelection = new Set(profile.access?.skills.mode==="selected" ? profile.access.skills.ids : profile.skill_ids);
   for(const [scope] of scopes) {
     const rule=profile.access?.[scope];
@@ -439,7 +442,7 @@ function populateForm(profile: AgentProfileDetail): void {
   setDirty(false);
   renderCapabilities();
   updateAvatarPreview();
-  renderProfiles();
+  highlightProfile();
   renderProfileActions();
 }
 
@@ -457,7 +460,6 @@ function resetForm(): void {
   $<HTMLInputElement>("#agent-enabled").disabled = false;
   $<HTMLInputElement>("#agent-default").disabled = false;
   $("#agent-form-title").textContent = "创建智能助理";
-  $("#agent-avatar-upload-label").textContent = "选择头像";
   $("#save-agent-profile").textContent = "创建智能助理";
   state.skillSelection.clear();
   state.modes={skills:"selected",mcp:"selected",tools:"none",models:"none"};
@@ -470,36 +472,51 @@ function resetForm(): void {
   setDirty(false);setTab("identity");setCapabilityTab("skills");
   renderCapabilities();
   updateAvatarPreview();
-  renderProfiles();
+  highlightProfile();
   renderProfileActions();
 }
 
-async function refresh(): Promise<void> {
-  const [profiles, capabilities, modelCatalog] = await Promise.all([
-    api<AgentProfile[]>("/v1/agent-profiles"),
+function highlightProfile(): void {
+  document.querySelectorAll<HTMLElement>("#agent-profile-list [data-profile-id]").forEach(item => {
+    const current = item.dataset.profileId === state.selected?.id;
+    item.classList.toggle("selected", current);
+    item.setAttribute("aria-pressed", String(current));
+  });
+}
+
+async function refresh(initial = false): Promise<void> {
+  const list = $("#agent-profile-list");
+  list.setAttribute("aria-busy", "true");
+  const profiles = api<AgentProfile[]>("/v1/agent-profiles").then(rows => {
+    state.profiles = rows;
+    if (list.querySelector("[data-retry]")) return;
+    renderProfiles();
+  });
+  const catalogs = initial ? Promise.all([
     api<CapabilityOverview[]>("/v1/assistant-capabilities"),
     api<ModelCatalog>("/v1/model-catalog"),
-  ]);
-  state.profiles = profiles;
-  state.modelCatalog=modelCatalog;
-  state.capabilities = withModels(capabilities);
-  renderProfiles();
-  if (state.selected) {
-    const updated = state.profiles.find((profile) => profile.id === state.selected?.id);
-    if (updated) await selectProfile(updated.id);
+  ]).then(([capabilities, modelCatalog]) => {
+    state.modelCatalog = modelCatalog;
+    state.capabilities = withModels(capabilities);
+  }) : Promise.resolve();
+  try {
+    await Promise.all([profiles, catalogs]);
+    const requested = state.selected?.id || new URLSearchParams(location.search).get("profile");
+    const preferred = state.profiles.find(p => p.id === requested) ||
+      state.profiles.find(p => p.is_default) || state.profiles[0];
+    // The authenticated list includes the full editable profile and its revision.
+    if (preferred) populateForm(preferred);
     else resetForm();
-  } else {
-    const requested=new URLSearchParams(location.search).get("profile");
-    const preferred = state.profiles.find(p=>p.id===requested) || state.profiles.find((profile) => profile.is_default) || state.profiles[0];
-    if (preferred) await selectProfile(preferred.id);
-    else renderCapabilities();
+  } finally {
+    list.setAttribute("aria-busy", "false");
   }
 }
 
-async function selectProfile(id: string): Promise<void> {
-  if(state.dirty&&!window.confirm("放弃尚未保存的修改并切换助理？"))return;
-  const detail = await api<AgentProfileDetail>(`/v1/agent-profiles/${encodeURIComponent(id)}`);
-  populateForm(detail);
+function selectProfile(id: string): void {
+  if (state.selected?.id === id && !state.dirty) return;
+  if (state.dirty && !window.confirm("放弃尚未保存的修改并切换助理？")) return;
+  const profile = state.profiles.find(p => p.id === id);
+  if (profile) populateForm(profile);
 }
 
 function fileAsBase64(file: File): Promise<string> {
@@ -536,6 +553,7 @@ async function saveProfile(event: SubmitEvent): Promise<void> {
   const removedStale = staleSelectionCount();
   const submit = $<HTMLButtonElement>("#agent-profile-form button[type=submit]");
   submit.disabled = true;
+  $(".agent-management-grid").inert = true;
   try {
     const avatar = await uploadAvatar();
     const common = {
@@ -566,7 +584,6 @@ async function saveProfile(event: SubmitEvent): Promise<void> {
       if ($<HTMLInputElement>("#agent-default").checked && !state.selected.is_default) {
         await setDefault(id);
       }
-      state.selected = await api<AgentProfileDetail>(`/v1/agent-profiles/${encodeURIComponent(id)}`);
     } else {
       const id = $<HTMLInputElement>("#agent-id").value.trim();
       state.selected = await api<AgentProfileDetail>("/v1/agent-profiles", {
@@ -588,6 +605,7 @@ async function saveProfile(event: SubmitEvent): Promise<void> {
       : `已创建智能助理“${state.selected.display_name}”`)
       +(removedStale?`；已自动移除 ${removedStale} 项已删除的能力登记`:""));
   } finally {
+    $(".agent-management-grid").inert = false;
     submit.disabled = false;
   }
 }
@@ -601,7 +619,7 @@ async function setDefault(id: string): Promise<void> {
 
 async function handleProfileList(event: MouseEvent): Promise<void> {
   const item = (event.target as Element).closest<HTMLElement>("[data-profile-id]");
-  if (item?.dataset.profileId) await selectProfile(item.dataset.profileId);
+  if (item?.dataset.profileId) selectProfile(item.dataset.profileId);
 }
 
 async function handleProfileActions(event: MouseEvent): Promise<void> {
@@ -609,6 +627,7 @@ async function handleProfileActions(event: MouseEvent): Promise<void> {
   const button = (event.target as Element).closest<HTMLButtonElement>("button");
   if (!button) return;
   const id = state.selected.id;
+  if (state.dirty && !window.confirm("放弃尚未保存的修改？")) return;
   if (button.dataset.action === "default") {
     await setDefault(id);
   } else if (button.dataset.action === "delete") {
@@ -617,6 +636,7 @@ async function handleProfileActions(event: MouseEvent): Promise<void> {
       method: "DELETE",
       body: { actor: "web-console", confirm: true },
     });
+    setDirty(false);
     resetForm();
   } else {
     return;
@@ -653,7 +673,10 @@ function guarded<T extends Event>(handler: (event: T) => Promise<void> | void): 
 
 $<HTMLFormElement>("#agent-profile-form").addEventListener("submit", guarded((event) => saveProfile(event)));
 $("#agent-profile-list").addEventListener("click", guarded((event: MouseEvent) => handleProfileList(event)));
-$("#agent-profile-actions-panel").addEventListener("click", guarded((event: MouseEvent) => handleProfileActions(event)));
+$("#agent-profile-actions-panel").addEventListener("click", guarded(async (event: MouseEvent) => {
+  grid.inert = true;
+  try { await handleProfileActions(event); } finally { grid.inert = false; }
+}));
 $("#new-agent").addEventListener("click", () => resetForm());
 function filterCapabilities(): void {
   state.filters[state.activeScope].query=$<HTMLInputElement>("#agent-capability-search").value;
@@ -701,8 +724,12 @@ $("#refresh-agent-capabilities").addEventListener("click", guarded(async () => {
   const button = $<HTMLButtonElement>("#refresh-agent-capabilities");
   button.disabled = true;
   try {
-    state.modelCatalog=await api<ModelCatalog>("/v1/model-catalog");
-    state.capabilities = withModels(await api<CapabilityOverview[]>("/v1/assistant-capabilities"));
+    const [catalog, capabilities] = await Promise.all([
+      api<ModelCatalog>("/v1/model-catalog"), api<CapabilityOverview[]>("/v1/assistant-capabilities"),
+    ]);
+    state.modelCatalog = catalog;
+    state.capabilities = withModels(capabilities);
+    renderDefaultLlm($<HTMLSelectElement>("#agent-default-llm").value);
     renderCapabilities();
     showToast("能力列表已刷新，未保存的助理配置已保留");
   } finally {
@@ -713,14 +740,11 @@ $<HTMLInputElement>("#agent-avatar-text").addEventListener("input", updateAvatar
 $<HTMLInputElement>("#agent-avatar-file").addEventListener("change", guarded(async () => {
   const input = $<HTMLInputElement>("#agent-avatar-file");
   const file = input.files?.[0];
+  input.value = "";
   if (!file) return;
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("头像必须是 PNG、JPEG 或 WebP");
   if (file.size > 2 * 1024 * 1024) throw new Error("头像不能超过 2 MiB");
-  state.pendingAvatar = file;
-  clearPreviewUrl();
-  state.previewUrl = URL.createObjectURL(file);
-  updateAvatarPreview();
-  input.value = "";
+  useAvatar(file);
 }));
 $("#remove-agent-avatar").addEventListener("click", () => {
   setDirty(true);
@@ -732,4 +756,77 @@ $("#remove-agent-avatar").addEventListener("click", () => {
 window.addEventListener("beforeunload", clearPreviewUrl);
 
 void checkService();
-void refresh().catch((error) => showToast(error instanceof Error ? error.message : String(error), true));
+const grid = $(".agent-management-grid");
+grid.inert = true;
+void refresh(true).then(() => { grid.inert = false; }).catch(error => {
+  grid.inert = false;
+  $(".agent-profile-editor").inert = true;
+  $<HTMLButtonElement>("#new-agent").disabled = true;
+  const retry = element("button", "button secondary", "重新加载助理");
+  retry.type = "button";
+  retry.dataset.retry = "true";
+  retry.onclick = () => location.reload();
+  $("#agent-profile-list").replaceChildren(retry);
+  showToast(error instanceof Error ? error.message : String(error), true);
+});
+
+function useAvatar(file: File): void {
+  state.pendingAvatar = file;
+  clearPreviewUrl();
+  state.previewUrl = URL.createObjectURL(file);
+  updateAvatarPreview();
+  setDirty(true);
+}
+
+const picker = $<HTMLDialogElement>("#agent-avatar-picker");
+const sheet = new Image();
+const avatarMessage = $("#agent-avatar-message");
+const avatarNames = ["青岚", "阿辰", "暖阳", "博远", "小音", "小狐", "熊猫", "柯基", "猫头鹰", "蓝猫",
+  "星航", "方糖", "豆芽", "夜巡", "桃桃", "小黄鸭", "棕熊", "企鹅", "白兔", "小龙"];
+function showPicker(): void {
+  avatarMessage.textContent = "";
+  if (!sheet.getAttribute("src")) {
+    sheet.onload = () => { avatarMessage.textContent = ""; };
+    sheet.onerror = () => {
+      avatarMessage.textContent = "头像加载失败，请重新打开";
+      sheet.removeAttribute("src");
+    };
+    sheet.src = "/assets/agent-avatars-v1.jpg";
+  }
+  const choices = $(".avatar-picker-grid");
+  if (!choices.childElementCount) {
+    avatarNames.forEach((name, index) => {
+      const choice = element("button", "avatar-picker-choice");
+      choice.type = "button";
+      choice.setAttribute("aria-label", name);
+      choice.title = name;
+      choice.style.backgroundPosition = `${index % 5 * 25}% ${Math.floor(index / 5) * 100 / 3}%`;
+      choice.addEventListener("click", guarded(async () => {
+        const epoch = ++pickerEpoch;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 276;
+        try { await sheet.decode(); } catch {
+          if (epoch === pickerEpoch) avatarMessage.textContent = "头像加载失败，请重新打开";
+          return;
+        }
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("头像加载失败，请重新打开");
+        // Inset the crop so JPEG seams never leak from neighbouring tiles.
+        context.drawImage(sheet, index % 5 * 280 + 2, Math.floor(index / 5) * 280 + 2, 276,276,0,0,276,276);
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.94));
+        if (!picker.open || epoch !== pickerEpoch) return;
+        if (!blob) throw new Error("头像加载失败，请重新打开");
+        useAvatar(new File([blob], `avatar-${index+1}.jpg`, {type:"image/jpeg"}));
+        picker.close();
+      }));
+      choices.append(choice);
+    });
+  }
+  pickerEpoch++;
+  picker.showModal();
+  if (!sheet.complete) avatarMessage.textContent = "加载中";
+}
+let pickerEpoch = 0;
+$("#choose-agent-avatar").addEventListener("click", showPicker);
+$("#agent-avatar-close").addEventListener("click", () => picker.close());
+$("#agent-avatar-upload-label").addEventListener("click", () => $("#agent-avatar-file").click());

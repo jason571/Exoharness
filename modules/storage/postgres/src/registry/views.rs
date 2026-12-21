@@ -10,6 +10,43 @@ use exoharness_contracts::capability::{
 use std::collections::BTreeMap;
 
 impl PostgresStore {
+    /// Dispatch must see the grant decisions and revision at the same instant.
+    /// Never reuse this authorization snapshot for a later dispatch.
+    pub fn dispatch_view(
+        &self,
+        access: &RegistryAccess,
+        id: &str,
+    ) -> Result<RegisteredCapabilityView> {
+        let sql = format!("SELECT {COLUMNS},
+          (SELECT json_agg(json_build_array(permission,decision,decided_by,decided_at)
+             ORDER BY permission)::text FROM capability_permissions WHERE capability_id=c.id) AS grants
+          FROM capabilities c WHERE id=$1 AND ($2::TEXT IS NULL OR scope_kind='global' OR (scope_kind='user' AND scope_key=$2))");
+        let row = self
+            .connection()?
+            .query_opt(&sql, &[&id, &access.owner()])?
+            .ok_or(StoreError::NotFound)?;
+        let grants: Option<String> = row.get("grants");
+        let rows: Vec<(String, String, Option<String>, Option<i64>)> =
+            serde_json::from_str(grants.as_deref().unwrap_or("[]"))?;
+        let permissions = rows
+            .into_iter()
+            .map(|(permission, decision, decided_by, decided_at)| {
+                Ok(PermissionRecord {
+                    capability_id: id.into(),
+                    permission,
+                    decision: PermissionDecision::from_db(&decision).ok_or(StoreError::Decode)?,
+                    decided_by,
+                    decided_at,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(RegisteredCapabilityView {
+            capability: decode(row)?,
+            permissions,
+            health: None,
+        })
+    }
+
     /// Three bounded reads under one snapshot, avoiding N+1 projections and
     /// inconsistent old-manifest/new-permission combinations.
     pub fn capability_views(

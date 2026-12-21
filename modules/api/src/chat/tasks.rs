@@ -5,23 +5,24 @@
 //! Own every chat worker until completion or awaited shutdown. No detached runs.
 use exoharness_core::services::Service;
 use exoharness_model_runtime::CancellationToken;
-use std::{collections::HashMap, future::Future, time::Duration};
+use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::JoinHandle};
 
 struct Job {
     cancel: CancellationToken,
-    task: JoinHandle<()>,
+    task: Mutex<JoinHandle<()>>,
+    submission: bool,
 }
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel.cancel();
-        self.task.abort();
+        self.task.get_mut().abort();
     }
 }
 #[derive(Default)]
 struct State {
     closed: bool,
-    jobs: HashMap<String, Job>,
+    jobs: HashMap<String, Arc<Job>>,
 }
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TaskAdmissionError {
@@ -71,23 +72,52 @@ impl ChatTasks {
     where
         F: Future<Output = ()> + Send + 'static,
     {
+        self.spawn_owned(run, cancel, worker, false).await
+    }
+    /// Own admission across HTTP disconnects, without consuming a Run slot.
+    pub(crate) async fn submit<F>(&self, id: String, work: F) -> Result<(), TaskAdmissionError>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_owned(id, CancellationToken::default(), work, true)
+            .await
+    }
+    async fn spawn_owned<F>(
+        &self,
+        run: String,
+        cancel: CancellationToken,
+        worker: F,
+        submission: bool,
+    ) -> Result<(), TaskAdmissionError>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         let mut state = self.state.lock().await;
         if state.closed {
             return Err(TaskAdmissionError::Closed);
         }
-        state.jobs.retain(|_, job| !job.task.is_finished());
+        state
+            .jobs
+            .retain(|_, job| !job.task.try_lock().is_ok_and(|task| task.is_finished()));
         if state.jobs.contains_key(&run) {
             return Err(TaskAdmissionError::Duplicate);
         }
-        if state.jobs.len() >= self.capacity {
+        if state
+            .jobs
+            .values()
+            .filter(|job| job.submission == submission)
+            .count()
+            >= self.capacity
+        {
             return Err(TaskAdmissionError::Capacity);
         }
         state.jobs.insert(
             run,
-            Job {
+            Arc::new(Job {
                 cancel,
-                task: tokio::spawn(worker),
-            },
+                task: Mutex::new(tokio::spawn(worker)),
+                submission,
+            }),
         );
         Ok(())
     }
@@ -97,29 +127,36 @@ impl ChatTasks {
         }
     }
     /// All concurrent callers wait for the same drain. A deadline aborts and
-    /// then joins unfinished tasks; dropping this future still drops Job guards.
+    /// then joins unfinished tasks. An interrupted drain retains handles so
+    /// the next close can await the same workers.
     pub async fn close(&self) -> Vec<String> {
         let _shutdown = self.shutdown.lock().await;
         let mut state = self.state.lock().await;
         state.closed = true;
-        for job in state.jobs.values() {
+        let jobs = state.jobs.clone();
+        // Admissions may still call spawn to learn that shutdown rejected
+        // their Run. Do not hold the state lock while waiting for them.
+        drop(state);
+        for job in jobs.values() {
             job.cancel.cancel();
         }
-        let owned = state.jobs.keys().cloned().collect();
+        let owned = jobs.keys().cloned().collect();
         let deadline = tokio::time::Instant::now() + self.drain_timeout;
-        for job in state.jobs.values_mut() {
-            if job.task.is_finished() {
+        for job in jobs.values() {
+            let mut task = job.task.lock().await;
+            if task.is_finished() {
                 continue;
             }
-            if tokio::time::timeout_at(deadline, &mut job.task)
-                .await
-                .is_err()
-            {
-                job.task.abort();
-                let _ = (&mut job.task).await;
+            if tokio::time::timeout_at(deadline, &mut *task).await.is_err() {
+                task.abort();
+                let _ = (&mut *task).await;
             }
         }
-        state.jobs.clear();
+        self.state.lock().await.jobs.clear();
         owned
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/chat_submission.rs"]
+mod submission_tests;

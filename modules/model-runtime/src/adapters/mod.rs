@@ -15,16 +15,17 @@ pub(crate) struct WireRequest {
     pub url: String,
     pub headers: reqwest::header::HeaderMap,
     pub body: Value,
+    pub files: Vec<(String, reqwest::multipart::Part)>,
 }
 pub(crate) fn build(binding: &ModelBinding, request: &ChatRequest) -> Result<WireRequest> {
     if binding.model["model_type"].as_str().unwrap_or("llm") != "llm" {
         return Err(ModelError::new(ErrorKind::Unsupported));
     }
-    // Existing configuration has no per-protocol reasoning budget. Do not guess
-    // a model-specific reasoning field or silently discard an explicit choice.
-    if binding.model["thinking"]
-        .as_str()
-        .is_some_and(|mode| mode != "none")
+    // Preserve the legacy rejection of unsupported provider-specific thinking modes.
+    if binding.provider["api"] != "openai_compatible"
+        && binding.model["thinking"]
+            .as_str()
+            .is_some_and(|mode| mode != "none")
     {
         return Err(ModelError::new(ErrorKind::Unsupported));
     }
@@ -101,7 +102,7 @@ fn header(value: &str) -> Result<reqwest::header::HeaderValue> {
     header.set_sensitive(true);
     Ok(header)
 }
-fn base(binding: &ModelBinding, path: &str) -> Result<String> {
+pub(crate) fn base(binding: &ModelBinding, path: &str) -> Result<String> {
     let base = binding.provider["base_url"]
         .as_str()
         .ok_or_else(|| ModelError::new(ErrorKind::Configuration))?;

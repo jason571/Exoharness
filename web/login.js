@@ -9,9 +9,21 @@ const password = document.querySelector("#login-password");
 const submit = document.querySelector("#login-submit");
 const errorView = document.querySelector("#login-error");
 
+const reveal = document.querySelector("#password-toggle");
+function showPassword(visible) {
+  password.type = visible ? "text" : "password";
+  reveal.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+  reveal.setAttribute("aria-pressed", String(visible));
+}
+reveal.addEventListener("click", () => showPassword(password.type === "password"));
+window.addEventListener("pagehide", () => showPassword(false));
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (submit.disabled) return;
+  showPassword(false);
   submit.disabled = true;
+  submit.textContent = "登录中…";
   errorView.classList.add("hidden");
   try {
     const response = await fetch("/v1/auth/login", {
@@ -28,6 +40,7 @@ form.addEventListener("submit", async (event) => {
     errorView.classList.remove("hidden");
     password.select();
   } finally {
+    submit.textContent = "登录";
     submit.disabled = false;
   }
 });

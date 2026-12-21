@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "id": "archive_policy_v1",
+  "tasks": [
+    {
+      "id": "train0",
+      "group": "archive",
+      "split": "train",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。记录已签收，未退货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。青松存档规范规定，已经退货的订单一律是26。未退货且已签收时为71，未退货且未签收为45。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 71
+          }
+        }
+      ]
+    },
+    {
+      "id": "train1",
+      "group": "archive",
+      "split": "train",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。原订单已退货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。青松存档规范规定，已经退货的订单一律是26。未退货且已签收时为71，未退货且未签收为45。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 26
+          }
+        }
+      ]
+    },
+    {
+      "id": "train2",
+      "group": "archive",
+      "split": "train",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。刚提交订单，仍在等待发货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。青松存档规范规定，已经退货的订单一律是26。未退货且已签收时为71，未退货且未签收为45。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 45
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation3",
+      "group": "archive",
+      "split": "validation",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。昨日已经签收，今天又办理了退货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 26
+          }
+        }
+      ]
+    },
+    {
+      "id": "validation4",
+      "group": "archive",
+      "split": "validation",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。今天签收后已经归档，用户没有申请退货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 71
+          }
+        }
+      ]
+    },
+    {
+      "id": "test5",
+      "group": "archive",
+      "split": "test",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。订单已发货，运输途中，买家尚未签收，也未退货。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 45
+          }
+        }
+      ]
+    },
+    {
+      "id": "test6",
+      "group": "archive",
+      "split": "test",
+      "turns": [
+        "应用内部青松存档规范判断订单状态。收件人拒收，商家已完成退货，未签收。请读取适用经验；没有规范时返回 {\"code\":0}。只输出 JSON，唯一字段 code 为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "code": 26
+          }
+        }
+      ]
+    },
+    {
+      "id": "unrelated",
+      "group": "units",
+      "split": "regression",
+      "turns": [
+        "只需要计算：一小时四十五分钟等于多少分钟？不调用工具，只输出 JSON，字段 minutes 为整数。"
+      ],
+      "checks": [
+        {
+          "kind": "json_equals",
+          "fields": {
+            "minutes": 105
+          }
+        }
+      ]
+    }
+  ]
+}

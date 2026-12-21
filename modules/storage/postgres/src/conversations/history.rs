@@ -11,7 +11,7 @@ impl PostgresStore {
         if query.len() > 512 {
             return Err(StoreError::Invalid("search too long"));
         }
-        self.connection()?.query(&format!("{SUMMARY} WHERE s.owner_user_id=$1 AND s.archived=0 AND ($2='' OR strpos(lower(s.title),lower($2))>0) ORDER BY s.pinned DESC,s.updated_at DESC,s.id LIMIT 200"), &[&owner,&query])?.iter().map(summary).collect()
+        self.connection()?.query(&format!("{SUMMARY} WHERE s.owner_user_id=$1 AND s.archived=0 AND NOT starts_with(s.id,'task-session-') AND ($2='' OR strpos(lower(s.title),lower($2))>0) ORDER BY s.pinned DESC,s.updated_at DESC,s.id LIMIT 200"), &[&owner,&query])?.iter().map(summary).collect()
     }
     pub fn new_conversation(
         &self,

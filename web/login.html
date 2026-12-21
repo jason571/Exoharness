@@ -5,26 +5,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
+  <script src="/assets/management-theme.js"></script>
   <title>登录 · ExoHarness</title>
   <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/management-theme.css">
   <script src="/assets/login.js" defer></script>
 <script src="/assets/i18n.js" defer></script></head>
 <body class="login-page">
   <main class="login-shell">
     <div class="login-intro">
+      <svg class="compute-stack" viewBox="0 0 550 248" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="plane" x2=".8" y2=".9"><stop stop-color="#1538af"/><stop offset="1" stop-color="#3883ed"/></linearGradient>
+          <linearGradient id="wire"><stop stop-color="#4167f9" stop-opacity="0"/><stop offset=".5" stop-color="#58e1ff"/><stop offset="1" stop-color="#4167f9" stop-opacity="0"/></linearGradient>
+          <pattern id="grid" width="30" height="15" patternUnits="userSpaceOnUse"><path d="M0 0 30 15M0 15 30 0" stroke="#b1e9ff" stroke-opacity=".32" stroke-width=".7"/></pattern>
+          <g id="processor">
+            <path d="m265 28 119 59v11l-119 60-119-60V87z" fill="#163b9b" stroke="#548dff"/>
+            <path d="m265 28 119 59-119 60-119-60z" fill="url(#plane)" stroke="#8aeaff" stroke-width="1.6"/>
+            <path d="m265 28 119 59-119 60-119-60z" fill="url(#grid)"/>
+            <path d="M265 147v11" stroke="#b7ecff"/>
+            <path d="m155 97 22 11m6 3 5 2m5 3 4 2m169-18 10-5" stroke="#69edff" stroke-width="2"/>
+          </g>
+        </defs>
+        <g stroke="url(#wire)" stroke-width="1.6">
+          <path d="m0 44 145 72h50m0 24H75L0 102M0 235l140-70h55M325 165h95l120 60M320 142h110l119-60M310 118h90l140-70"/>
+          <path d="M0 20 160 100H200m100 0h108l130-65M0 216l120-60h90m110 0h110l120 60"/>
+        </g>
+        <g fill="#46c8ff"><circle cx="75" cy="140" r="4"/><circle cx="430" cy="142" r="4"/><circle cx="140" cy="165" r="3"/><circle cx="400" cy="118" r="3"/><circle cx="420" cy="165" r="3"/></g>
+        <use href="#processor" y="75" opacity=".54"/><use href="#processor" y="37" opacity=".8"/><use href="#processor"/>
+        <path d="m265 53 69 34-69 35-69-35z" fill="#143391" stroke="#9eecff"/>
+        <g fill="#d8fcff"><path d="m265 67 38 19-9 5-29-15-29 15-9-5z"/><path d="m265 82 22 11-9 5-13-7-13 7-9-5z"/><path d="m265 97 8 4-8 4-8-4z"/></g>
+      </svg>
       <p class="access-intro-kicker"><span></span> EXOHARNESS · CONTROL PLANE</p>
       <h2>看见每一次执行，<br><em>掌控每一项能力。</em></h2>
-      <p>管理模型、能力与运行状态，让智能体在清晰的边界内可靠工作。</p>
-      <div class="login-intro-line" aria-hidden="true"><span>CONFIGURE</span><span>OBSERVE</span><span>CONTROL</span></div>
+      <p>管理模型、配置助理，追踪每一次执行。</p>
+
     </div>
     <section class="login-card">
       <span class="brand-mark">EH</span>
       <p class="eyebrow">SECURE CONSOLE</p>
       <h1>登录 ExoHarness</h1>
-      <p>输入管理员密码或只读用户密码，系统会自动进入对应权限。</p>
+      <p>输入管理端密码以继续。</p>
       <form id="login-form" class="stack-form">
-        <label>登录密码<input id="login-password" type="password" autocomplete="current-password" minlength="8" maxlength="256" required autofocus></label>
+        <div class="password-control">
+          <label for="login-password">登录密码</label>
+          <input id="login-password" type="password" autocomplete="current-password" minlength="8" maxlength="256" required autofocus>
+          <button type="button" id="password-toggle" aria-label="显示密码" aria-pressed="false" aria-controls="login-password">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="hide-eye" d="M3 3l18 18"/></svg>
+          </button>
+        </div>
         <button id="login-submit" class="button primary" type="submit">登录</button>
       </form>
       <p id="login-error" class="login-error hidden" role="alert"></p>

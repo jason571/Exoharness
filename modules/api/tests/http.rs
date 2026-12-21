@@ -66,7 +66,7 @@ async fn preserved_console_login_cookie_csrf_and_logout_work_without_page_edits(
     let session: Value =
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(session["role"], "admin");
-    for path in ["/overview", "/services", "/agents", "/trace"] {
+    for path in ["/overview", "/services", "/agents", "/evolution", "/trace"] {
         let request = Request::builder()
             .uri(path)
             .header(header::HOST, "127.0.0.1:9797")

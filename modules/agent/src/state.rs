@@ -71,6 +71,9 @@ pub struct EngineState {
     pub in_flight_model: Option<String>,
     pub tool_calls: u64,
     pub reported_tokens: u64,
+    /// Last measured input and projected request length, for admission only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_input_sample: Option<(u64, u64)>,
     #[serde(default)]
     pub recovery_tokens: u64,
     #[serde(default)]
@@ -109,6 +112,14 @@ pub struct EngineState {
     /// At most two host read-loop reviews, persisted across checkpoint recovery.
     #[serde(default)]
     pub read_loop_reviews: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub review_pending: Option<String>,
+    #[serde(default)]
+    pub source_reviews: u8,
+    #[serde(default)]
+    pub publication_reviewed: bool,
+    #[serde(default)]
+    pub sandbox_reviewed: bool,
     pub repeated: ConsecutiveCalls,
     pub blocked: Option<StopReason>,
     pub answer: Option<String>,
@@ -118,6 +129,9 @@ pub struct EngineState {
     pub model_corrections: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_correction: Option<crate::ModelCorrection>,
+    /// Re-evaluate permissions and preferences on each Run, never restore from a checkpoint.
+    #[serde(skip)]
+    pub history_evidence: Option<String>,
     /// Only a newly opened, one-response correction can close its own recovery
     /// episode. Existing tool recovery and all accumulated budgets remain intact.
     #[serde(default)]
@@ -133,6 +147,7 @@ impl EngineState {
             in_flight_model: None,
             tool_calls: 0,
             reported_tokens: 0,
+            last_input_sample: None,
             recovery_tokens: 0,
             recovery_token_limit: 0,
             recovery_active: false,
@@ -154,12 +169,17 @@ impl EngineState {
             sandbox_recovery_started: false,
             repeat_finalization: false,
             read_loop_reviews: vec![],
+            source_reviews: 0,
+            publication_reviewed: false,
+            review_pending: None,
+            sandbox_reviewed: false,
             repeated: ConsecutiveCalls::new(repeat_limit)?,
             blocked: None,
             answer: None,
             failure_finalization_attempted: false,
             model_corrections: 0,
             model_correction: None,
+            history_evidence: None,
             model_correction_started_recovery: false,
         })
     }

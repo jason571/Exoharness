@@ -59,8 +59,15 @@ impl Models {
         let key = api_key.filter(|key| !key.is_empty());
         let secret_name = name.clone();
         self.change(expected,key.map(|key|(secret_name.as_str(),key)),move|catalog| {
-            provider["api_key_configured"]=json!(key.is_some() || selection::items(catalog,"providers")?.iter().any(|v|v["name"].as_str()==Some(&name) && v["api_key_configured"].as_bool()==Some(true)));
-            if provider["api_key_configured"]!=true {return Err(ConfigurationError::Invalid("API key is required"))}
+            let existing=selection::items(catalog,"providers")?.iter().find(|v|v["name"].as_str()==Some(&name));
+            let stored=existing.is_some_and(|v|v["api_key_configured"]==true);
+            if key.is_none() && stored && existing.is_some_and(|v|v["base_url"]!=provider["base_url"] || v["api"]!=provider["api"]){
+                return Err(ConfigurationError::Invalid("接口地址或协议已变更，请重新填写密钥"));
+            }
+            provider["api_key_configured"]=json!(key.is_some() || stored);
+            if provider["api_key_configured"]!=true && !(super::runtime::compatible(&provider) && super::local_endpoint(text(&provider,"base_url")?)){
+                return Err(ConfigurationError::Invalid("API key is required"))
+            }
             let provider=selection::upsert(catalog,"providers",provider)?;
             let model=selection::upsert(catalog,"models",model)?;
             let model_name=text(&model,"name")?;
@@ -77,6 +84,16 @@ impl Models {
                     .any(|v| v["name"].as_str() == Some(&name)
                         && v["api_key_configured"].as_bool() == Some(true))
             );
+            if provider["api_key_configured"] == true
+                && selection::items(catalog, "providers")?.iter().any(|v| {
+                    v["name"] == name
+                        && (v["base_url"] != provider["base_url"] || v["api"] != provider["api"])
+                })
+            {
+                return Err(ConfigurationError::Invalid(
+                    "接口地址或协议已变更，请重新填写密钥",
+                ));
+            }
             selection::upsert(catalog, "providers", provider)
         })
     }

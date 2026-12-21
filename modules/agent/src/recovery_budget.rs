@@ -25,6 +25,93 @@ pub(super) fn initialize(state: &mut EngineState, policy: &EnginePolicy) {
     }
 }
 pub(super) fn unchanged(state: &EngineState, call: &ToolCall) -> bool {
+    if matches!(
+        call.name.as_str(),
+        "workspace_publish" | "workspace_edit" | "sandbox_run"
+    ) && let Some(summary) = crate::workflow::partial_delivery(&state.entries)
+    {
+        let args = &call.arguments;
+        if args["workspace_id"] != summary["workspace_id"] {
+            return true;
+        }
+        if call.name == "sandbox_run" && args["entrypoint"] == summary["entrypoint"] {
+            return true;
+        }
+        if call.name != "workspace_edit"
+            && summary["_host_requested_outputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| {
+                    args["output_files"]
+                        .as_array()
+                        .is_none_or(|a| !a.contains(v))
+                })
+        {
+            return true;
+        }
+    }
+    if call.name == "sandbox_run" {
+        // Discovery and reads cannot repair the saved source. End the scan at
+        // the last mutation of this workspace, never another user's turn.
+        let a = &call.arguments;
+        for e in state
+            .entries
+            .iter()
+            .rev()
+            .take_while(|e| !matches!(e, JournalEntry::User(_)))
+        {
+            let JournalEntry::ToolExchange {
+                tool,
+                arguments,
+                result,
+                ..
+            } = e
+            else {
+                continue;
+            };
+            if result["code_executed"] == false && tool == &call.name {
+                if result["_host_input_rejection"] == 1 && arguments == a {
+                    return true;
+                }
+                if result["_host_service_unavailable"] == 1 {
+                    return true;
+                }
+            }
+            if result["_host_sandbox_failure"] == 1 && tool == &call.name {
+                if a["workspace_id"].is_string() && result["workspace_id"] != a["workspace_id"] {
+                    continue;
+                }
+                let same_source = if a["workspace_id"].is_string() {
+                    a["files"]
+                        .as_object()
+                        .is_none_or(|files| files.is_empty() || a["files"] == arguments["files"])
+                } else {
+                    a["files"].is_object()
+                        && a["files"] == arguments["files"]
+                        && a["skill_id"] == arguments["skill_id"]
+                };
+                return same_source
+                    && a["entrypoint"] == arguments["entrypoint"]
+                    && a["runtime"] == arguments["runtime"]
+                    && a["arguments"].as_array().map_or(&[][..], Vec::as_slice)
+                        == arguments["arguments"]
+                            .as_array()
+                            .map_or(&[][..], Vec::as_slice);
+            }
+            if a["workspace_id"].is_string()
+                && result["workspace_id"] == a["workspace_id"]
+                && matches!(
+                    tool.as_str(),
+                    "workspace_edit" | "workspace_import" | "sandbox_run"
+                )
+                && result["isError"] != true
+            {
+                return false;
+            }
+        }
+        return false;
+    }
     let previous = state.entries.iter().rev().find_map(|entry| match entry {
         JournalEntry::ToolExchange {
             tool,
@@ -44,7 +131,14 @@ pub(super) fn unchanged(state: &EngineState, call: &ToolCall) -> bool {
                     && arguments.get("workspace_id").unwrap_or(&result["workspace_id"])
                         == &call.arguments["workspace_id"]
                     && arguments["entrypoint"] == call.arguments["entrypoint"]
-                    && arguments["runtime"] == call.arguments["runtime"]))
+                    && arguments["runtime"] == call.arguments["runtime"]
+                    // A changed inline edit belongs to schema correction, not
+                    // execution. The sandbox still requires a separate CAS edit.
+                    && !call.arguments["files"].as_object().is_some_and(|files| {
+                        files.iter().any(|(path, source)| {
+                            source.is_string() && arguments["files"].get(path) != Some(source)
+                        })
+                    })))
     })
 }
 pub(super) fn reserve(
@@ -52,7 +146,10 @@ pub(super) fn reserve(
     request: &mut ChatRequest,
     output_cap_available: bool,
 ) -> Result<u64, StopReason> {
-    if !state.recovery_active {
+    if !state.recovery_active
+        && state.review_pending.is_none()
+        && crate::workflow::partial_delivery(&state.entries).is_none()
+    {
         return Ok(0);
     }
     if !output_cap_available {

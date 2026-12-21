@@ -453,3 +453,38 @@ fn concurrent_registration_has_one_commit_and_audit_failure_rolls_back_all_state
     );
     assert_eq!(store.capability(&ADMIN, &record.id).unwrap(), record);
 }
+
+#[test]
+fn dispatch_reads_one_current_authorized_snapshot() {
+    let (store,_,_)=database();
+    let access=RegistryAccess::User("one".into());
+    let record=store.register_capability(&ADMIN,input("dispatch-view", CapabilityScope::User{user_id:"one".into()}, &["read","network"]),"admin",true).unwrap();
+    assert!(matches!(store.dispatch_view(&RegistryAccess::User("other".into()),&record.id),Err(StoreError::NotFound)));
+    for decision in [PermissionDecision::Allow, PermissionDecision::Deny]{
+        let current=store.capability(&access,&record.id).unwrap();
+        store.decide_capability_permission(&ADMIN,&record.id,current.revision,"read",decision,"admin").unwrap();
+        let live=store.dispatch_view(&access,&record.id).unwrap();
+        assert_eq!(live.permissions,store.capability_permissions(&access,&record.id).unwrap());
+        assert_eq!(live.capability.revision,store.capability(&access,&record.id).unwrap().revision);
+    }
+}
+
+#[test]
+#[ignore="paired timing against disposable local PostgreSQL"]
+fn measure_dispatch_snapshot_round_trips() {
+    let (store,_,_)=database();
+    let record=store.register_capability(&ADMIN,input("measure", CapabilityScope::Global, &["read","network"]),"admin",true).unwrap();
+    let access=RegistryAccess::User("one".into());
+    let mut pairs=[vec![],vec![]];
+    for i in 0..110 {
+        for n in [i%2,1-i%2] {
+            let t=std::time::Instant::now();
+            if n==0 {
+                std::hint::black_box(store.capability(&access,&record.id).unwrap());
+                std::hint::black_box(store.capability_permissions(&access,&record.id).unwrap());
+            }else{std::hint::black_box(store.dispatch_view(&access,&record.id).unwrap());}
+            if i>=10 {pairs[n].push(t.elapsed().as_micros());}
+        }
+    }
+    for mut v in pairs { v.sort(); println!("dispatch p50={} p95={} us",v[49],v[94]); }
+}

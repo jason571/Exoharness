@@ -6,10 +6,11 @@
 //! Import/read never calls a provider, compacts an assistant, or grants tools.
 mod files;
 mod models;
+pub use models::embedding;
 mod profiles;
 mod validation;
 pub use files::selected_generation;
-pub use models::{ModelBinding, Models};
+pub use models::{ModelBinding, Models, local_endpoint};
 pub use profiles::{AssignmentLease, Assistants};
 use std::path::Path;
 

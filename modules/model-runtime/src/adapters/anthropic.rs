@@ -86,6 +86,7 @@ pub(super) fn build(binding: &ModelBinding, request: &ChatRequest) -> Result<Wir
         url: base(binding, "/messages")?,
         headers,
         body,
+        files: Vec::new(),
     })
 }
 pub(super) fn parse(value: Value) -> Result<Completion> {

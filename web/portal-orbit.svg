@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 620 320" fill="none">
+  <defs>
+    <linearGradient id="spectrum" x1="0" y1=".35" x2="1" y2=".65">
+      <stop stop-color="#35efff"/><stop offset=".4" stop-color="#3385ff"/><stop offset=".7" stop-color="#7760ff"/><stop offset="1" stop-color="#ddaaff"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" x2=".95" y2="1">
+      <stop stop-color="#8afaff"/><stop offset=".28" stop-color="#1aaaff"/><stop offset=".6" stop-color="#3554ee"/><stop offset="1" stop-color="#c0a0ff"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#3de1ff"/><stop offset=".04" stop-color="#1a8af0"/><stop offset=".45" stop-color="#2835bb"/><stop offset=".5" stop-color="#769fff"/><stop offset=".54" stop-color="#3426b9"/><stop offset=".95" stop-color="#8338ed"/><stop offset="1" stop-color="#d399ff"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#387fff" stop-opacity=".9"/><stop offset=".47" stop-color="#344aff" stop-opacity=".36"/><stop offset="1" stop-color="#1261fc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="spark"><stop stop-color="white"/><stop offset=".18" stop-color="#96ffff"/><stop offset="1" stop-color="#10c5ff" stop-opacity="0"/></radialGradient>
+    <pattern id="mesh" width="44" height="22" patternUnits="userSpaceOnUse"><path d="M0 0 44 22M44 0 0 22" stroke="#749aff" stroke-width=".7"/><circle r="2" cx="22" cy="11" fill="#79eaff"/></pattern>
+    <mask id="fade" style="mask-type:alpha"><ellipse cx="310" cy="210" rx="310" ry="115" fill="url(#aura)"/></mask>
+    <g id="layer" stroke="#abdcff" stroke-linejoin="round">
+      <path d="M-104 0v11q0 4 6 7l86 43q12 6 24 0l86-43q6-3 6-7V0" fill="url(#edge)" stroke-width=".9"/>
+      <path d="M-98-7 -12-50q12-6 24 0L98-7q13 7 0 14L12 50q-12 6-24 0L-98 7q-13-7 0-14Z" fill="url(#glass)" stroke-width="1.6"/>
+      <path d="m-89 0 89-45 89 45L0 45Z" stroke-opacity=".45"/>
+    </g>
+    <g id="node"><circle r="15" fill="url(#spark)"/><circle r="3" fill="white"/></g>
+    <path id="star" d="M0-9Q0 0 7 0 0 0 0 9 0 0-7 0 0 0 0-9" fill="#84ceff"/>
+  </defs>
+  <ellipse fill="url(#aura)" cx="310" cy="164" rx="278" ry="152"/>
+  <path fill="url(#mesh)" mask="url(#fade)" d="M0 90h620v230H0z"/>
+  <g stroke="url(#spectrum)">
+    <ellipse cx="310" cy="211" rx="189" ry="71" opacity=".52"/>
+    <ellipse cx="310" cy="211" rx="204" ry="77" stroke-dasharray="1 6"/>
+    <ellipse cx="310" cy="211" rx="148" ry="50" opacity=".75"/>
+    <path d="M310 266V29m-61 181V55m118 159V37M158 191v-71m298 70V71" stroke-dasharray="2 5" opacity=".5"/>
+    <ellipse cx="310" cy="158" rx="264" ry="81" transform="rotate(13 310 158)" opacity=".54"/>
+    <ellipse cx="310" cy="158" rx="271" ry="76" transform="rotate(-17 310 158)" stroke-width="1.4"/>
+    <ellipse cx="310" cy="158" rx="283" ry="87" transform="rotate(-17 310 158)" stroke-dasharray="1 7"/>
+  </g>
+  <use xlink:href="#layer" x="310" y="181" opacity=".74"/>
+  <use xlink:href="#layer" x="310" y="142" opacity=".87"/>
+  <use xlink:href="#layer" x="310" y="103"/>
+  <g transform="matrix(1 -.5 1 .5 310 103)" fill="white">
+    <path d="M-18-24h46l-8 11h-46zm0 18h35L9 5h-35zm0 18h46l-8 11h-46z"/>
+  </g>
+  <path d="M58 243C92 298 305 248 440 188S581 96 566 75" stroke="url(#spectrum)" stroke-width="1.2"/>
+  <use xlink:href="#node" x="148" y="256"/><use xlink:href="#node" x="456" y="71"/>
+  <use xlink:href="#node" x="207" y="103"/><use xlink:href="#node" x="391" y="209"/>
+  <use xlink:href="#star" x="128" y="55"/><use xlink:href="#star" x="235" y="286"/><use xlink:href="#star" x="534" y="182"/>
+  <g fill="#7db6ff"><circle cx="69" cy="140" r="3"/><circle cx="227" cy="43" r="2"/><circle cx="512" cy="240" r="2"/><circle cx="365" cy="26" r="2"/><circle cx="158" cy="120" r="2"/></g>
+</svg>

@@ -48,8 +48,10 @@ pub(super) async fn revoke_grant(
 pub(super) async fn create(
     State(state): State<ExternalState>,
     Extension(principal): Extension<Principal>,
-    Json(input): Json<ApplicationInput>,
+    Json(mut input): Json<ApplicationInput>,
 ) -> Result<(StatusCode, Json<IssuedApplication>), IdentityError> {
+    // External callers supply one opaque User_Id; retire the legacy device policy.
+    input.require_device_id = false;
     assistant(&state, &input.assistant_id).await?;
     let (secret, encrypted) = key(&state, &input.client_id).await?;
     let issued = work(&state, move |s| {
@@ -72,8 +74,9 @@ pub(super) async fn update(
     State(state): State<ExternalState>,
     Extension(principal): Extension<Principal>,
     Path(client): Path<String>,
-    Json(input): Json<Update>,
+    Json(mut input): Json<Update>,
 ) -> Result<Json<IssuedApplication>, IdentityError> {
+    input.application.require_device_id = false;
     if client != input.application.client_id {
         return Err(IdentityError::new(
             StatusCode::BAD_REQUEST,

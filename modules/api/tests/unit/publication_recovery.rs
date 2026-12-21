@@ -99,6 +99,7 @@ async fn missing_output_reselection_is_bounded_and_never_rerenders() {
             publish("missing-1.txt"),
             publish("missing-2.txt"),
             publish("missing-3.txt"),
+            failure_answer(),
         ],
         true,
     )
@@ -113,12 +114,17 @@ async fn missing_output_reselection_is_bounded_and_never_rerenders() {
         );
         assert_eq!(record.result.unwrap()["code_executed"], false);
     }
-    assert_eq!(f.upstream.requests.lock().unwrap().len(), 5);
+    {
+        let requests = f.upstream.requests.lock().unwrap();
+        assert_eq!(requests.len(), 6);
+        assert!(requests[5].get("tools").is_none());
+        assert!(requests[5]["max_tokens"].as_u64().unwrap() <= 1024);
+    }
     close(f).await;
 }
 
 #[tokio::test]
-async fn publication_checkpoint_stops_a_preproposed_second_renderer() {
+async fn publication_checkpoint_discards_a_stale_renderer_and_finishes_existing_output() {
     let mut batch = render();
     let second = render();
     let mut again = second["choices"][0]["message"]["tool_calls"][0].clone();
@@ -127,9 +133,9 @@ async fn publication_checkpoint_stops_a_preproposed_second_renderer() {
         .as_array_mut()
         .unwrap()
         .push(again);
-    let f = fixture(vec![load(), batch], true).await;
+    let f = fixture(vec![load(), batch, publish("final.txt"), answer()], true).await;
     let (session, run) = start(&f).await;
-    assert_eq!(terminal(&f, &run).await, RunState::Failed);
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
     assert_eq!(
         invocation(&f, &session, &run, 2).await.result.unwrap()["execution"]["exit_code"],
         0
@@ -141,7 +147,125 @@ async fn publication_checkpoint_stops_a_preproposed_second_renderer() {
         .unwrap()
         .unwrap();
     let count = trace["invocations"].as_array().unwrap().len();
-    assert_eq!(count, 2);
-    assert_eq!(f.upstream.requests.lock().unwrap().len(), 2);
+    assert_eq!(count, 3);
+    assert_eq!(f.upstream.requests.lock().unwrap().len(), 4);
+    close(f).await;
+}
+
+#[tokio::test]
+async fn direct_delivery_closes_its_stage_and_explicit_selection_can_create_an_independent_output()
+{
+    let render = |name: &str| {
+        tool(
+            "sandbox_run",
+            json!({"runtime":"python","entrypoint":"build.py",
+        "files":{"build.py":format!("from pathlib import Path\nPath('{name}').write_text('confirmed output')\n")},"output_files":[name]}),
+        )
+    };
+    let f = fixture(
+        vec![
+            load(),
+            render("one.txt"),
+            load(),
+            render("two.txt"),
+            answer(),
+        ],
+        true,
+    )
+    .await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    for n in [2, 4] {
+        let receipt = invocation(&f, &session, &run, n).await.result.unwrap();
+        assert_eq!(receipt["_host_publication_complete"], true);
+        assert_eq!(receipt["execution"]["exit_code"], 0);
+    }
+    let requests = f.upstream.requests.lock().unwrap();
+    for index in [2, 4] {
+        assert_eq!(requests[index]["tools"].as_array().unwrap().len(), 3);
+        assert!(
+            requests[index]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["function"]["name"] != "sandbox_run")
+        );
+        assert!(requests[index]["messages"].to_string().contains("complete"));
+    }
+    assert!(requests[3]["tools"].to_string().contains("sandbox_run"));
+    drop(requests);
+    close(f).await;
+}
+
+#[tokio::test]
+async fn partial_delivery_preserves_table_and_only_runs_new_step_after_edit() {
+    let f=fixture(vec![
+        load(),
+        tool("sandbox_run", json!({"runtime":"python","entrypoint":"data.py","files":{"data.py":"from pathlib import Path\nwith Path('data.csv').open('a') as f: f.write('x,y\\n1,2\\n')\n"},"output_files":["data.csv","figure.svg"]})),
+        json!({"fixture_workspace_next":"workspace_edit","fixture_workspace_files":{"plot.py":"from pathlib import Path\nassert Path('data.csv').read_text() == 'x,y\\n1,2\\n'\nPath('figure.svg').write_text('<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"1\"/></svg>')\n"}}),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"plot.py","output_files":["data.csv","figure.svg"]}}),
+        answer()],true).await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Succeeded);
+    let pending = invocation(&f, &session, &run, 2).await.result.unwrap();
+    assert_eq!(pending["_host_missing_outputs"], json!(["figure.svg"]));
+    assert!(pending["artifacts"].as_array().unwrap().is_empty());
+    let delivered = invocation(&f, &session, &run, 4).await.result.unwrap();
+    assert_eq!(pending["workspace_id"], delivered["workspace_id"]);
+    assert_eq!(delivered["artifacts"].as_array().unwrap().len(), 2);
+    assert_eq!(delivered["published_tables"][0]["text"], "x,y\n1,2\n");
+    {
+        let req = f.upstream.requests.lock().unwrap();
+        assert!(
+            !req[2]["tools"]
+                .to_string()
+                .contains("\"name\":\"sandbox_run\"")
+        );
+        assert!(req[2]["tools"].to_string().contains("workspace_edit"));
+        assert!(req[3]["tools"].to_string().contains("sandbox_run"));
+    }
+    close(f).await;
+}
+
+#[tokio::test]
+async fn partial_delivery_cannot_replay_original_script_after_workspace_edit() {
+    let f=fixture(vec![
+        load(),
+        tool("sandbox_run", json!({"runtime":"python","entrypoint":"data.py","files":{"data.py":"open('saved.csv','w').write('value')\n"},"output_files":["saved.csv","chart.png"]})),
+        json!({"fixture_workspace_next":"workspace_edit","fixture_workspace_files":{"other.py":"pass\n"}}),
+        json!({"fixture_workspace_next":"sandbox_run","fixture_project_arguments":{"runtime":"python","entrypoint":"data.py","output_files":["saved.csv","chart.png"]}})],true).await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Failed);
+    let snapshot = invocation(&f, &session, &run, 3).await.result.unwrap();
+    let work = f
+        .sandbox
+        .task_store()
+        .unwrap()
+        .list("user", &session)
+        .unwrap();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].revision, snapshot["revision"].as_u64().unwrap());
+    close(f).await;
+}
+
+#[tokio::test]
+async fn partial_delivery_does_not_close_by_omitting_the_missing_file() {
+    let f=fixture(vec![
+        load(),
+        tool("sandbox_run", json!({"runtime":"python","entrypoint":"data.py","files":{"data.py":"open('saved.csv','w').write('value')\n"},"output_files":["saved.csv","chart.png"]})),
+        publish("saved.csv")],true).await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Failed);
+    let result = invocation(&f, &session, &run, 2).await.result.unwrap();
+    assert_eq!(
+        result["_host_requested_outputs"],
+        json!(["saved.csv", "chart.png"])
+    );
+    let store = f.store.clone();
+    let trace = tokio::task::spawn_blocking(move || store.trace_run(&run, 0, 1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(trace["invocations"].as_array().unwrap().len(), 2);
     close(f).await;
 }

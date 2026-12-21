@@ -75,6 +75,21 @@ pub(crate) fn read_run(tx: &mut Transaction<'_>, session: &str, run: &str) -> Re
     })
 }
 impl PostgresStore {
+    /// Read-only file handoff. Do not lock the journal or materialize model,
+    /// agent, and capability snapshots to establish conversation ownership.
+    pub fn check_run_scope(&self, owner: &str, session: &str, run: &str) -> Result<()> {
+        crate::codec::identifier(owner)?;
+        crate::codec::identifier(session)?;
+        self.connection()?
+            .query_opt(
+                "SELECT 1 FROM execution_sessions s JOIN execution_runs r ON r.session_id=s.id
+             WHERE s.owner_user_id=$1 AND s.id=$2 AND r.id=$3 AND s.archived=0",
+                &[&owner, &session, &run],
+            )?
+            .ok_or(StoreError::NotFound)?;
+        Ok(())
+    }
+
     pub fn run(&self, owner: &str, session: &str, run: &str) -> Result<RunRecord> {
         let mut conn = self.connection()?;
         let mut tx = conn.transaction()?;

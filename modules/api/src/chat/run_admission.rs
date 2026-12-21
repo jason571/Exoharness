@@ -10,6 +10,21 @@ use exoharness_storage_postgres::StoreError;
 use serde_json::json;
 use std::time::Duration;
 
+// Recheck the frozen role against current grants without requiring it to
+// remain the preferred role for new conversations. External runs have their
+// own grant validation and never receive the portal marker.
+pub(super) fn permitted(
+    identity: Option<&exoharness_identity::AuthStore>,
+    assistants: &exoharness_configuration::Assistants,
+    owner: &str,
+    snapshot: &exoharness_contracts::execution::ExecutionSnapshot,
+) -> bool {
+    snapshot.model.settings["portal_assistant"] != true
+        || identity.is_some_and(|store| {
+            crate::identity::choices::permits(store, assistants, owner, &snapshot.assistant_id)
+        })
+}
+
 pub(super) async fn start(
     state: &ChatState,
     owner: &str,
@@ -48,7 +63,8 @@ pub(super) async fn start(
                 }
             }
             assistants.refresh().map_err(|_| StoreError::NotAuthorized)?;
-            if !assistants.detail(&current.snapshot.assistant_id).is_some_and(|profile|
+            if !permitted(identity.as_deref(),&assistants,&owner,&current.snapshot) ||
+                !assistants.detail(&current.snapshot.assistant_id).is_some_and(|profile|
                 profile["enabled"]==true && profile["active_revision"].as_u64()==Some(current.snapshot.assistant_revision)) {
                 return Err(StoreError::NotAuthorized);
             }

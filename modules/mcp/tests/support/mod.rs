@@ -33,6 +33,7 @@ pub struct StateData {
     pub requests: Mutex<Vec<Value>>,
     pub headers: Mutex<Vec<HeaderMap>>,
     pub repeated_cursor: bool,
+    pub empty_tools: bool,
     pub progress_matches: bool,
     pub fail_call: bool,
     pub background: bool,
@@ -49,6 +50,8 @@ pub struct StateData {
     pub output_origin: Option<String>,
     pub extra_tools: usize,
     pub echo_input_schema: Option<Value>,
+    pub echo_read_only: bool,
+    pub file_faults: Mutex<VecDeque<u16>>,
     pub file_headers: Mutex<Vec<HeaderMap>>,
 }
 pub struct Server {
@@ -81,6 +84,9 @@ pub async fn server(mut config: StateData) -> Server {
 }
 async fn audio(State(state): State<Arc<StateData>>, headers: HeaderMap) -> Response {
     state.file_headers.lock().unwrap().push(headers);
+    if let Some(status) = state.file_faults.lock().unwrap().pop_front() {
+        return StatusCode::from_u16(status).unwrap().into_response();
+    }
     ([("content-type", "audio/mpeg")], "completed audio bytes").into_response()
 }
 async fn rpc(
@@ -121,6 +127,9 @@ async fn rpc(
             return StatusCode::ACCEPTED.into_response();
         }
         "tools/list" => {
+            if state.empty_tools {
+                return Json(json!({"jsonrpc":"2.0","id":id,"result":{"tools":[]}})).into_response();
+            }
             if state.background {
                 let schema = json!({"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"]});
                 return Json(json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},{"name":"poll","inputSchema":schema,"annotations":{"readOnlyHint":state.background_read_only}},{"name":"cancel","inputSchema":schema}]}})).into_response();
@@ -136,7 +145,7 @@ async fn rpc(
                 json!({"tools":tools})
             } else {
                 let schema = state.echo_input_schema.clone().unwrap_or_else(|| json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}));
-                json!({"tools":[{"name":"echo","description":"Fixture echo","inputSchema":schema}],"nextCursor":"page2"})
+                json!({"tools":[{"name":"echo","description":"Fixture echo","inputSchema":schema,"annotations":{"readOnlyHint":state.echo_read_only}}],"nextCursor":"page2"})
             }
         }
         "tools/call" => {
@@ -163,9 +172,14 @@ async fn rpc(
                     .to_str()
                     .unwrap()
                     .to_owned();
-                let origin = state.output_origin.clone().unwrap_or_else(|| format!("http://{host}"));
+                let origin = state
+                    .output_origin
+                    .clone()
+                    .unwrap_or_else(|| format!("http://{host}"));
                 let mut result = json!({"content":[{"type":"resource_link","uri":format!("{origin}/files/song.mp3?key=file-only"),"name":"song.mp3","mimeType":"audio/mpeg"}],"isError":false});
-                if state.internal_audio {result["_meta"]=json!({"exoharness":{"artifact_visibility":"internal"}});}
+                if state.internal_audio {
+                    result["_meta"] = json!({"exoharness":{"artifact_visibility":"internal"}});
+                }
                 return Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response();
             }
             if state.durable_workflow {

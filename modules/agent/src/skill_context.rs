@@ -79,6 +79,68 @@ pub fn initial_skill_tools(entries: &[JournalEntry]) -> Option<(Vec<String>, Vec
     ))
 }
 
+/// A Skill can prefer authoring after verified research. This is only a
+/// model schema projection. An explicit selection restores missing tools.
+pub fn evidence_stage(entries: &[JournalEntry]) -> Option<(Vec<String>, Vec<String>)> {
+    let start = entries
+        .iter()
+        .rposition(|e| matches!(e, JournalEntry::User(_)))?;
+    let mut skill = None;
+    let mut reads = 0;
+    let mut latest = None;
+    for entry in &entries[start + 1..] {
+        let JournalEntry::ToolExchange {
+            tool,
+            arguments,
+            result,
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        if result["isError"] == true || result["is_error"] == true {
+            return None;
+        }
+        if tool == "read_skill" {
+            if skill.is_some() {
+                return None;
+            }
+            let (_, ctx) = verified(arguments, result)?;
+            if ctx["auto_activate_entry"] != true || !ctx["evidence_stage"].is_object() {
+                return None;
+            }
+            skill = Some(ctx);
+        } else if matches!(tool.as_str(), "activate_tools" | "search_capabilities") {
+            if reads > 0 {
+                return None;
+            }
+        } else {
+            let spec = &skill.as_ref()?["evidence_stage"];
+            if !spec["sources"].as_array()?.iter().any(|n| n == tool) {
+                return None;
+            }
+            let page = crate::source_review::page(entry)?;
+            reads += 1;
+            latest = Some(page);
+        }
+    }
+    let ctx = skill?;
+    let spec = &ctx["evidence_stage"];
+    let page = latest?;
+    if page.usable == 0
+        || page.missing > 0
+        || reads < spec["reads"].as_u64()?
+        || !page.missing_years(&entries[start..]).is_empty()
+    {
+        return None;
+    }
+    let next: Vec<String> = serde_json::from_value(spec["next"].clone()).ok()?;
+    Some((
+        next,
+        serde_json::from_value(ctx["workflow_tools"].clone()).ok()?,
+    ))
+}
+
 pub(crate) fn project(items: &mut [ContextItem], entries: &[JournalEntry], names: &[String]) {
     let start = entries
         .iter()
@@ -125,6 +187,26 @@ pub(crate) fn project(items: &mut [ContextItem], entries: &[JournalEntry], names
         let Some((text, context)) = verified(arguments, result) else {
             continue;
         };
+        if context["auto_activate_entry"] == true
+            && result["tool_selection"]["executed"] == false
+            && result["tool_selection"]["loaded"]
+                .as_array()
+                .is_some_and(|v| {
+                    !v.is_empty()
+                        && v.iter()
+                            .all(|n| n.as_str().is_some_and(|s| names.contains(s)))
+                })
+        {
+            // The installed schemas and verified Skill give the current contract.
+            // Keep exact names for other workspace operations and restore the
+            // migration guide whenever selection changes or a tool fails.
+            if entries.iter().rev().take_while(|e|!matches!(e,JournalEntry::User(_))).all(|e|!matches!(e,JournalEntry::ToolExchange{result,..} if result["isError"]==true || result["is_error"]==true))
+                && let Some(g)=result.get_mut("execution_guidance").and_then(Value::as_object_mut) {
+                g.remove("native_workspace_contract");
+                g.remove("discover");
+                g.insert("message".into(),serde_json::json!("Entry schemas loaded. Call them directly. To add a missing dependency use mode=add."));
+            }
+        }
         let Some(stages) = context["stages"].as_array() else {
             continue;
         };

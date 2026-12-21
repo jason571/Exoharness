@@ -51,7 +51,7 @@ pub(super) fn external(
     // File ownership is host evidence needed by later workspace operations,
     // even when a provider's compact checkpoint omits it. Visibility remains
     // separate: these handles never create conversation artifact cards.
-    for key in ["_host_saved_artifacts", "_host_delivered_artifacts"] {
+    for key in ["_host_saved_artifacts", "_host_delivered_artifacts","_host_delivery_warning"] {
         if let Some(files) = result.get(key) {
             summary[key] = files.clone();
         }

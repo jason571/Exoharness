@@ -12,6 +12,7 @@ use exoharness_core::{
     lifecycle::Extension,
     services::{ExtensionContext, Service},
 };
+use exoharness_identity::AuthStore;
 use exoharness_mcp::Mcp;
 use exoharness_model_runtime::ModelRuntime;
 use exoharness_registry::Registry;
@@ -27,6 +28,7 @@ impl Extension for ToolsExtension {
     fn spec(&self) -> ExtensionSpec {
         let mut requires = vec![
             ExecutionService::KEY.into(),
+            AuthStore::KEY.into(),
             Registry::KEY.into(),
             Skills::KEY.into(),
             Mcp::KEY.into(),
@@ -44,6 +46,7 @@ impl Extension for ToolsExtension {
     }
     async fn start(&mut self, ctx: &mut ExtensionContext<'_>) -> Result<(), String> {
         let service = ToolRuntime {
+            identity: Some(ctx.require::<AuthStore>().map_err(|e| e.to_string())?),
             execution: ctx
                 .require::<ExecutionService>()
                 .map_err(|e| e.to_string())?

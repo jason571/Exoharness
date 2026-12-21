@@ -40,6 +40,19 @@ impl Assistants {
         });
         result
     }
+    /// Historical management label only. Never substitute a renamed active profile.
+    pub fn revision_label(&self, id: &str, revision: u64) -> Option<String> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let profile = state.catalog["profiles"]
+            .as_array()?
+            .iter()
+            .find(|p| p["id"] == id)?;
+        let historical = profile["revisions"]
+            .as_array()?
+            .iter()
+            .find(|r| r["revision"] == revision)?;
+        historical["display_name"].as_str().map(str::to_owned)
+    }
     pub fn detail(&self, id: &str) -> Option<Value> {
         self.list()
             .into_iter()

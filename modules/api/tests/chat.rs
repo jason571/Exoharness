@@ -7,7 +7,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use exoharness_api::{
-    ApiState, ChatTasks, ExecutionService, Surface, auth::Credentials, chat_router_with_tasks,
+    ApiState, ChatTasks, ExecutionService, Surface, auth::Credentials, chat_router_with_tools,
     conversation_router,
 };
 use exoharness_configuration::{Assistants, Models};
@@ -35,7 +35,12 @@ struct Fixture {
     models: Arc<Models>,
     tasks: Arc<ChatTasks>,
 }
+#[path = "unit/chat_visual.rs"]
+mod chat_visual;
 async fn fixture(upstream: &server::Server) -> Fixture {
+    fixture_with_uploads(&upstream.url, false).await
+}
+async fn fixture_with_uploads(upstream: &str, uploads: bool) -> Fixture {
     let root = tempfile::tempdir().unwrap();
     #[cfg(unix)]
     {
@@ -43,7 +48,7 @@ async fn fixture(upstream: &server::Server) -> Fixture {
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let models = Arc::new(Models::initialize(&root.path().join("models")).unwrap());
-    models.save_configuration(json!({"name":"fixture-api","api":"openai_compatible","base_url":upstream.url,"enabled":true}),
+    models.save_configuration(json!({"name":"fixture-api","api":"openai_compatible","base_url":upstream,"enabled":true}),
         json!({"name":"llm","provider":"fixture-api","model_id":"fixture-model","display_name":"Mock","enabled":true,"max_tokens":128,"thinking":"none"}),Some("private-test-credential"),None).unwrap();
     models.set_default("llm", None).unwrap();
     let assistants = Arc::new(Assistants::initialize(&root.path().join("assistants")).unwrap());
@@ -76,13 +81,19 @@ async fn fixture(upstream: &server::Server) -> Fixture {
     };
     let runtime = Arc::new(ModelRuntime::new(models.clone(), RuntimePolicy::default()).unwrap());
     let tasks = Arc::new(ChatTasks::default());
+    let tools = if uploads {
+        Some(chat_visual::tools(&root, store.clone(), runtime.clone()).await)
+    } else {
+        None
+    };
     let router =
-        conversation_router(api.clone(), assistants.clone()).merge(chat_router_with_tasks(
+        conversation_router(api.clone(), assistants.clone()).merge(chat_router_with_tools(
             api,
             models.clone(),
             assistants,
             runtime.clone(),
             tasks.clone(),
+            tools,
         ));
     Fixture {
         _root: root,
@@ -592,5 +603,150 @@ async fn provider_failure_stops_without_retry_and_unavailable_inputs_do_not_crea
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(upstream.count(), 1);
+    f.runtime.close().await;
+}
+
+#[path = "unit/trace_access.rs"]
+mod trace_access;
+
+#[tokio::test]
+async fn gateway_timeout_keeps_usage_unknown_and_records_the_actual_failure_without_replay() {
+    let mut reply = server::Reply::json(json!({"error":"private gateway body"}));
+    reply.status = StatusCode::from_u16(522).unwrap();
+    let upstream = server::Server::new(reply).await;
+    let f = fixture(&upstream).await;
+    let (session, run) = start(&f).await;
+    assert_eq!(terminal(&f, &run).await, RunState::Failed);
+    assert_eq!(upstream.count(), 1);
+    let history = request(&f, USER, "GET", &format!("/v1/sessions/{session}"), Value::Null).await.1;
+    let response = &history["turns"][0]["response"];
+    assert_eq!(response["usage"]["total_tokens"], Value::Null);
+    assert_eq!(response["public_notice"]["code"], "service_unavailable");
+    assert!(!history.to_string().contains("private gateway body"));
+    let store = f.store.clone();
+    let trace = tokio::task::spawn_blocking(move || store.events("user", &session, &run, 0, 256).unwrap()).await.unwrap();
+    assert!(trace.iter().any(|e| matches!(&e.event, exoharness_storage_postgres::ExecutionEvent::Chat{payload}
+        if payload["type"]=="execution_exception" && payload["model_error"]["http_status"]==522 &&
+        payload["diagnostic"].as_str().is_some_and(|msg|msg.contains("连接上游超时") && !msg.contains("限流")))));
+    f.tasks.close().await;
+    f.runtime.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires local BGE and PostgreSQL with pgvector"]
+async fn semantic_history_survives_recent_window_without_extra_chat_calls() {
+    let upstream=server::Server::new(server::Reply::json(server::answer())).await;
+    let f=fixture(&upstream).await;
+    assert!(f.runtime.history_provider().await.is_some());
+    let (sid,first)=start(&f).await;
+    assert_eq!(terminal(&f,&first).await,RunState::Succeeded);
+    let mut prompts=vec!["外出住宿预算每晚不超过四百元","团队周三开会","不吃花生，对坚果过敏","界面配色选择深蓝色","周三下午两点召开项目例会","首选坐高铁，到站后换乘公交"];
+    prompts.extend(["一月","二月","三月","四月","五月","六月","七月","八月"]);
+    prompts.push("住酒店的费用上限是多少");
+    for p in &prompts{
+        let (status,started)=request(&f,USER,"POST",&format!("/v1/sessions/{sid}/turns"),json!({"prompt":p})).await;
+        assert_eq!(status,StatusCode::CREATED,"{started}");
+        assert_eq!(terminal(&f,started["run_id"].as_str().unwrap()).await,RunState::Succeeded);
+    }
+    let calls=upstream.state.received.lock().unwrap();
+    assert_eq!(calls.len(),prompts.len()+1);
+    let messages=calls.last().unwrap().1["messages"].as_array().unwrap();
+    let extra=messages[1]["content"].as_str().unwrap();
+    assert_eq!(messages[1]["role"],"user");
+    assert!(extra.contains("related") && extra.contains("四百元"),"{extra}");
+    assert_eq!(extra.matches("四百元").count(),1);
+    assert!(extra.len()<=2048);
+    assert_eq!(messages[2]["content"],"一月");
+    assert_eq!(messages.last().unwrap()["content"],"住酒店的费用上限是多少");
+    assert_eq!(messages.len(),19);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with pgvector"]
+async fn api_embeddings_batch_only_old_prompts_and_recover_from_outage() {
+    use exoharness_configuration::embedding::Provider;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1/embeddings",listener.local_addr().unwrap());
+    let batches = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = batches.clone();
+    let app = Router::new().route("/v1/embeddings", axum::routing::post(move |axum::Json(body):axum::Json<Value>| async move {
+        let input = body["input"].as_array().unwrap();
+        captured.lock().unwrap().push(input.clone());
+        let mut data=vec![];
+        for (idx,text) in input.iter().enumerate() {
+            let mut vector=vec![0.;1024];
+            vector[usize::from(text=="old detail" || text=="rephrase")]=1.;
+            data.push(json!({"index":idx,"embedding":vector}));
+        }
+        axum::Json(json!({"data":data}))
+    }));
+    let remote=tokio::spawn(async move{axum::serve(listener,app).await.unwrap()});
+    let upstream=server::Server::new(server::Reply::json(server::answer())).await;
+    let f=fixture(&upstream).await;
+    f.runtime.configure_history(Provider::Api{endpoint,model:"remote".into()},None,false,0,true).await.unwrap();
+    let (sid,first)=start(&f).await;
+    assert_eq!(terminal(&f,&first).await,RunState::Succeeded);
+    let mut prompts=vec!["old detail","another","other","next","new","reply","weeks","spring","June","May","more","rephrase","Authorization: Bearer secret","offline"];
+    for p in prompts.drain(..){
+        if p=="offline"{remote.abort();}
+        let (status,started)=request(&f,USER,"POST",&format!("/v1/sessions/{sid}/turns"),json!({"prompt":p})).await;
+        assert_eq!(status,StatusCode::CREATED);
+        assert_eq!(terminal(&f,started["run_id"].as_str().unwrap()).await,RunState::Succeeded);
+        if p=="rephrase" {
+            let calls=upstream.state.received.lock().unwrap();
+            let messages=&calls.last().unwrap().1["messages"];
+            assert!(messages[1]["content"].as_str().unwrap().contains("old detail"));
+        }
+    }
+    let batches=batches.lock().unwrap();
+    assert_eq!(batches.len(),5); // probe plus four requests from Turn 10
+    assert_eq!(batches[1],vec!["hello","June"]);
+    assert_eq!(batches[4],vec!["other","rephrase"]);
+    assert!(!json!(*batches).to_string().contains("secret"));
+    let calls=upstream.state.received.lock().unwrap();
+    assert_eq!(calls.len(),15);
+    let messages=calls.last().unwrap().1["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["content"],"offline");
+}
+
+#[tokio::test]
+async fn ordinary_user_cannot_select_evaluation_modes_or_query_storage_identity() {
+    let upstream = server::Server::new(server::Reply::json(server::answer())).await;
+    let f = fixture(&upstream).await;
+    let (status, session) = request(&f,USER,"POST","/v1/sessions",json!({})).await;
+    assert_eq!(status,StatusCode::CREATED);
+    let sid=session["id"].as_str().unwrap();
+    for mode in ["isolated","text_only"] {
+        let (code,_)=request(&f,USER,"POST",&format!("/v1/sessions/{sid}/turns"),json!({"prompt":"hello","evaluation_mode":mode})).await;
+        assert_eq!(code,StatusCode::FORBIDDEN);
+    }
+    assert_eq!(request(&f,USER,"GET","/v1/evaluation/identity",Value::Null).await.0,StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn truncated_tool_arguments_report_output_limit_without_dispatch_or_retry() {
+    let upstream = server::Server::new(server::Reply::json(json!({
+        "choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,
+        "tool_calls":[{"id":"partial","type":"function","function":{"name":"example","arguments":"{partial"}}]}}],
+        "usage":{"prompt_tokens":13348,"completion_tokens":4096}
+    }))).await;
+    let f=fixture(&upstream).await;
+    let mut model=f.models.catalog()["models"][0].clone();
+    model["max_tokens"]=json!(4096);
+    f.models.save_model(model,None).unwrap();
+    let (session,run)=start(&f).await;
+    assert_eq!(terminal(&f,&run).await, RunState::Failed);
+    assert_eq!(upstream.count(),1);
+    let history=request(&f,USER,"GET",&format!("/v1/sessions/{session}"),Value::Null).await.1;
+    let response=&history["turns"][0]["response"];
+    assert_eq!(response["public_notice"]["code"],"model_output_limit");
+    assert_eq!(response["usage"]["output_tokens"],4096);
+    assert!(response.get("model_error").is_none());
+    assert_eq!(response["tool_calls"],json!([]));
+    let store=f.store.clone();
+    let events=tokio::task::spawn_blocking(move ||store.events("user",&session,&run,0,256).unwrap()).await.unwrap();
+    assert!(events.iter().any(|e|matches!(&e.event,exoharness_storage_postgres::ExecutionEvent::Chat{payload}
+        if payload["type"]=="failed" && payload["public_notice"]["code"]=="model_output_limit")));
+    f.tasks.close().await;
     f.runtime.close().await;
 }

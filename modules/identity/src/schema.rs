@@ -111,6 +111,7 @@ impl AuthStore {
         )?;
         crate::external::migrate(&store)?;
         crate::password_reset::migrate(&store)?;
+        crate::assistant_choices::migrate(&store)?;
         Ok(store)
     }
 

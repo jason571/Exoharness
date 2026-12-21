@@ -6,14 +6,20 @@
 mod artifact_collection;
 mod attachments;
 mod control;
+mod external;
+pub(crate) mod external_runs;
 mod publication_checkpoint;
 mod run_admission;
+mod skill_workflow;
+pub(crate) mod workflow_execution;
+mod isolation;
 mod start;
 mod stream;
 mod tasks;
 mod text_driver;
 mod tool_driver;
 mod worker;
+mod history;
 use crate::{ApiState, auth};
 use axum::{
     Router,
@@ -24,8 +30,12 @@ use axum::{
 use exoharness_configuration::{Assistants, Models};
 use exoharness_model_runtime::ModelRuntime;
 use exoharness_storage_postgres::PostgresStore;
+pub use external_runs::restore_external_workflows;
 use std::sync::Arc;
 pub use tasks::{ChatTasks, TaskAdmissionError};
+
+const MCP_ACCESS_CHANGED: &str = "工具配置或权限已变更，本次未提交工具调用";
+const USER_POLICY_CHANGED: &str = "用户的能力权限已变更，本次未发送模型请求";
 
 #[derive(Clone)]
 struct ChatState {
@@ -80,6 +90,7 @@ pub fn chat_router_with_tools(
         tools,
     };
     Router::new()
+        .route("/v1/evaluation/identity", get(isolation::identity))
         .route(
             "/v1/sessions/{session}/turns",
             post(start::turn).layer(DefaultBodyLimit::max(attachments::MAX_REQUEST_BYTES)),
@@ -99,6 +110,7 @@ pub(crate) fn external_chat_router(
     runtime: Arc<ModelRuntime>,
     tasks: Arc<ChatTasks>,
     tools: Option<Arc<exoharness_tools::ToolRuntime>>,
+    workflows: Option<crate::WorkflowApplication>,
 ) -> Router {
     let state = ChatState {
         store: api.execution.0.clone(),
@@ -110,12 +122,16 @@ pub(crate) fn external_chat_router(
         tools,
         identity: api.credentials.identity.clone(),
     };
-    Router::new()
-        .route(
-            "/v1/external/sessions/{session}/turns",
-            post(start::turn).layer(DefaultBodyLimit::max(attachments::MAX_REQUEST_BYTES)),
-        )
-        .route("/v1/external/runs/{run}/events", get(stream::events))
-        .route("/v1/external/runs/{run}/cancel", post(control::cancel))
-        .with_state(state)
+    external_runs::router(state.clone(), workflows).merge(
+        Router::new()
+            .route(
+                "/v1/external/chat",
+                post(external::send).layer(DefaultBodyLimit::max(attachments::MAX_REQUEST_BYTES)),
+            )
+            .route(
+                "/v1/external/sessions/{session}/turns",
+                post(start::turn).layer(DefaultBodyLimit::max(attachments::MAX_REQUEST_BYTES)),
+            )
+            .with_state(state),
+    )
 }

@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
+exoharness-identity.workspace = true
 exoharness-coding.workspace = true
 exoharness-contracts.workspace = true
 exoharness-core.workspace = true

@@ -86,3 +86,57 @@ pub(crate) fn project(
         }
     }
 }
+
+/// Repeated reads of separate resources often carry the same manifest and host
+/// guidance. Compare only receipts still present after all stage projections.
+pub(super) fn share_metadata(items: &mut [ContextItem]) {
+    let mut visible = std::collections::BTreeMap::new();
+    for item in items {
+        if matches!(item, ContextItem::User(_)) {
+            visible.clear();
+            continue;
+        }
+        let ContextItem::ToolExchange {
+            invocation_id,
+            tool,
+            arguments,
+            result,
+        } = item
+        else {
+            continue;
+        };
+        if tool != "read_skill"
+            || result["isError"] == true
+            || result["is_error"] == true
+            || result["id"] != arguments["id"]
+            || !result["content"].is_string()
+            || !result["files"].is_array()
+            || !result["execution_guidance"].is_object()
+        {
+            continue;
+        }
+        let (Some(id), Some(revision)) = (result["id"].as_str(), result["revision"].as_u64())
+        else {
+            continue;
+        };
+        let key = (id.to_owned(), revision);
+        if let Some((previous, files, guidance)) = visible.get(&key)
+            && result["files"] == *files
+            && result["execution_guidance"] == *guidance
+        {
+            let receipt = result.as_object_mut().expect("checked Skill receipt");
+            receipt.remove("files");
+            receipt.remove("execution_guidance");
+            receipt.insert("skill_metadata_from".into(), json!(previous));
+        } else {
+            visible.insert(
+                key,
+                (
+                    invocation_id.clone(),
+                    result["files"].clone(),
+                    result["execution_guidance"].clone(),
+                ),
+            );
+        }
+    }
+}

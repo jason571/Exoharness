@@ -4,7 +4,405 @@
 
 /** Interface copy only. User messages, documents and tool payloads are not translated. */
 const entries = `
+说说你的想法，或上传文件一起分析。|Share your idea or upload a file to explore together.
+制作 PPT|Make slides
+设计海报|Design a poster
+创作音乐|Write music
+分析数据|Analyze data
+图片理解|Image input
+视频理解|Video input
+图片传输方式|Image transport
+限时签名链接|Expiring signed URL
+文件直传 · Multipart|Direct upload · Multipart
+文件直传需要模型服务支持 attachment:// 引用。视频仍使用限时签名链接。|Direct upload requires support for attachment:// references. Videos still use expiring signed URLs.
+请选择 MP4 或 WebM 视频。|Choose an MP4 or WebM video.
+视频不能为空，单个视频最大 32 MiB。|Choose a non-empty video up to 32 MiB.
+附件总大小不能超过 64 MiB。|Combined attachments must not exceed 64 MiB.
+操作|Actions
+请按语音服务支持的单次时长设置，最多 120 秒。|Set the duration supported by the speech service, up to 120 seconds.
+用户数据读取失败|Unable to load users
+添加、验证或启停能力后，记录会显示在这里。|Adding, validating, enabling or disabling a capability creates an entry here.
+可以调整搜索内容或记录类型。|Try a different search or record type.
+暂无操作记录|No activity yet
+没有符合条件的记录|No matching records
+没有符合当前筛选条件的注册用户。|No registered users match this filter.
+暂无用户|No users yet
+尚无能力，请前往技能导入添加|Add your first capability from Import capabilities.
+此类型暂时没有能力|No capabilities of this type yet
+没有匹配的注册用户。|No matching users.
+没有符合条件的会话记录|No matching conversations
+工作空间|Workspace
+应用与数据|Apps & data
+监控与管理|Operations
+搜索页面|Find a page
+没有匹配的页面|No matching pages
+无法读取登录会话，请刷新页面重试。|Unable to load the session. Refresh to try again.
+能力检查暂不可用，请刷新重试。|Capability checks are unavailable. Refresh to retry.
+正在检查能力…|Checking capabilities…
+管理模型、配置助理，追踪每一次执行。|Configure models and assistants and trace each run.
+输入管理端密码以继续。|Enter your console password to continue.
+接口已变更，请使用新接口名称或重新填写密钥|The endpoint changed. Choose a new connection name or enter a new key.
+请填写接口名称、配置名称和模型 ID|Enter a connection name, configuration name and model ID.
+添加模型|Add model
+全部配置|All
+搜索模型|Search models
+搜索模型或接口|Search models or connections
+每类可保存多个配置，切换只影响同类模型。|Switching changes only the selected model type.
+大语言模型|Language model
+语音合成|Text to speech
+语音识别|Speech recognition
+使用中|Active
+备用|Standby
+切换|Switch
+测试|Test
+没有匹配的模型|No matching models
+暂无配置|No configurations
+尚未启用|Inactive
+添加或切换模型|Add or switch models
+编辑模型配置|Edit model
+填写服务器本机地址，包含端口和 /v1|Use a loopback URL with a port and /v1.
+填写服务的 API 根地址|Enter the API base URL.
+使用服务器上已启动的 OpenAI 兼容服务|Connect to an OpenAI-compatible service running on this host.
+连接模型服务|Connect to a model service.
+同类模型可保存多套配置|You can save multiple models of each type.
+模型 ID|Model ID
+填写服务实际使用的模型标识|Use the ID accepted by the service.
+保存后设为当前使用的模型|Activate this model on save
+音色 ID|Voice ID
+填写语音服务提供的音色 ID|Enter a voice ID supported by the service.
+密钥已保存，不会回显|Key saved and hidden.
+认证由模型服务决定|Authentication depends on the service.
+留空保留已保存的密钥|Leave blank to keep the key
+读取可用模型|Discover models
+选择下方模型填入配置|Select a model below.
+未找到同类模型，可手动填写|No matching models. Enter the ID manually.
+最长录音时长（秒）|Recording limit (seconds)
+OpenAI 兼容 · 语音合成|OpenAI-compatible speech
+配置已删除|Configuration deleted
+已保存并切换|Saved and activated
+已切换当前模型|Active model changed
+测试中…|Testing…
+正在读取模型配置…|Loading models…
+查看前文|Show previous turns
+请选择训练题|Select a training task
+对话样本|Conversation samples
+同类审核样本阈值|Matching reviewed samples
+只执行所选任务。开启自动分析时，首次学习需有同一训练题的同类审核样本，最多 8 条。|Run the selected job only. With analysis on, the first run requires matching reviews for one training task, up to eight.
+按已保存的助理和用户范围读取最新评价。点赞反映偏好，点踩提示问题，均需结合执行结果复核。|Latest votes for the saved assistant and users. Review preferences and complaints against actual outcomes.
+筛选样本|Filter samples
+待复核|Pending review
+执行成功|Succeeded
+点踩|Dislike
+已选样本|Selected
+已审核|Approved
+已忽略|Ignored
+会话 ID 或运行 ID|Session ID or run ID
+查询|Search
+上下文复核|Review context
+返回列表|Back to list
+未绑定学习任务|No learning job
+正在加载样本…|Loading samples…
+查看上下文|Review context
+当前筛选条件下暂无样本。|No matching samples.
+无法读取样本|Unable to load samples
+评价或上下文已变化，请重新选择并复核。|Feedback or context changed. Select and review again.
+当前轮 · 用户|Current turn · User
+前文 · 用户|Earlier turn · User
+工具回执|Tool outcomes
+相同提问的成功对照|Successful run with the same prompt
+审核记录已保存|Review saved
+仅供排查，不进入学习。|For diagnosis only. Excluded from learning.
+关联训练题|Linked training task
+审核摘要|Review summary
+结合前文概括用户需求、结果和改进建议。学习模型仅接收训练题 ID、评价和执行分类及此摘要。不要填写身份、链接或原文。|Summarize the request, outcome and suggested improvement in context. Only the training ID, vote and outcome categories and your summary go to the learner. Omit identities, URLs and quotes.
+确认加入学习|Approve for learning
+学习任务已启动，材料已锁定。|Learning has started. Materials are locked.
+请在学习配置中选择可接收该样本的审核任务。|Choose an eligible reviewed job in Learning settings.
+选为样本|Select sample
+撤销选择|Undo decision
+忽略|Ignore
+待恢复|Recoverable
+用户正面反馈|Positive feedback
+执行策略问题|Execution strategy
+模型调用失败|Model call failed
+框架或文件交付异常|Framework or file delivery failure
+执行预算耗尽|Execution budget exhausted
+已有输出|Output present
+结果错误|Incorrect result
+偏离需求|Off topic
+内容不完整|Incomplete
+表达不合适|Poor style
+自我进化|Self-evolution
+发布目标|Publication target
+自我进化 · ExoHarness|Self-evolution · ExoHarness
+配置学习|Configure learning
+概览|Overview
+学习配置|Learning settings
+问题分析|Issue analysis
+学习任务|Learning jobs
+经验库|Experience library
+正在加载进化配置…|Loading evolution settings…
+自动化状态|Automation
+最近任务|Recent jobs
+独立测试结果|Holdout results
+基线与候选经验|Baseline and candidate
+学习范围|Learning scope
+选择助理|Choose an assistant
+学习模型|Learning model
+分析用户|Users to analyze
+搜索用户名或邮箱|Search by username or email
+只分析所选用户在该助理下的执行记录。修改范围或高消耗阈值后重新统计。|Only selected users’ runs with this assistant are analyzed. Changes to scope or the cost threshold reset the summary.
+执行计划|Schedule
+每日执行时间|Daily start time
+同类问题触发次数|Matching occurrences
+最大学习轮数|Maximum rounds
+每日 Token 预算|Daily Token budget
+单次高消耗阈值（Token）|High-cost threshold per run (Tokens)
+服务器时间|Server time
+学习与发布|Learning and publication
+自动分析|Automatic analysis
+按日汇总异常，每次最多 100 条，不调用模型。|Summarize up to 100 runs daily without model calls.
+已审核任务|Approved job
+自动学习|Automatic learning
+等待审核任务|Waiting for an approved job
+未绑定|Unbound
+审核任务不可用|Approved job unavailable
+当前助理没有可绑定的审核任务。|No approved jobs match this assistant.
+已绑定的审核任务不可用，请重新选择或解除绑定。|The bound job is unavailable. Choose another job or unbind it.
+可以先开启自动学习。绑定已审核任务后才会训练。|You can enable automatic learning now. Training requires a bound approved job.
+等待审核任务。请选择助理并绑定已审核任务，保存后按计划学习。等待期间不预留 Token。|Waiting for an approved job. Select an assistant and bind an approved job, then save to schedule learning. No tokens are reserved while waiting.
+请先绑定已审核的学习任务|Bind an approved learning job first
+只执行所选任务。开启自动分析时，首次学习需达到同类问题阈值。|Only the selected job runs. With automatic analysis, the first run requires the issue threshold to be met.
+训练、验证与留出测试|Training, validation and holdout tests
+始终开启|Always on
+自动发布|Automatic publication
+须同时满足审核策略和独立测试要求。|Requires policy approval and passing independent tests.
+允许退化回退|Allow rollback on regression
+监控发现退化时按任务策略恢复前版或停用。仅对已授权的操作生效。|Monitoring can restore the previous revision or disable the experience if authorized by the job policy.
+数据与预算|Data and budget
+今日预留 / 预算|Reserved today / budget
+使用助理已配置的模型。分析结果用于定位问题，原始对话不会自动加入训练集。|Uses the assistant’s configured model. Analysis helps diagnose issues. Raw conversations are never added to training automatically.
+任务启动前按审核策略上限预留额度，已验证或被拒绝的任务不会重复训练。|Each job reserves its approved maximum before starting. Validated or rejected jobs do not train again.
+撤销修改|Discard changes
+问题分组|Issue groups
+立即分析|Analyze now
+按问题类型和工具调用顺序分组。每次从上次位置继续，追踪链接指向该组最新记录。|Grouped by issue and tool sequence. Analysis resumes from the last cursor. Links open the latest trace in each group.
+查看已登记的经验技能、版本记录及启用状态。通过验证的候选经验在学习任务中发布。|View experience skills, revision history and availability. Publish validated candidates from Learning jobs.
+已分析任务|Runs analyzed
+已发布任务|Jobs published
+已结算 Token|Settled Tokens
+已开启|On
+未开启|Off
+上次定时执行|Last scheduled run
+仅执行服务器已审核的任务。运行中和待核对任务的额度含预留值。|Only approved server jobs can run. Running and unresolved amounts include reservations.
+部分审核任务配置无效，已隔离。|Some approved jobs have invalid settings and were isolated.
+暂无留出测试结果。通过验证后将在这里显示交付率与 Token 消耗。|Holdout results will show delivery rates and Token usage after validation.
+尚未登记学习任务。|No learning jobs registered.
+暂无任务。请先在服务端登记包含训练、验证和留出题的审核任务。|No jobs yet. Register an approved job with training, validation and holdout cases on the server.
+上次分析|Last analysis
+本批已满，可继续分析下一批。|This batch is full. Run analysis again for the next batch.
+分组已达上限，部分问题未列出。|Group limit reached. Some issues are omitted.
+当前范围暂无问题记录。|No issues in the selected scope.
+请先在学习配置中选择助理和用户。|Select an assistant and users in Learning settings first.
+尚无已登记的经验技能。|No experience skills registered.
+正在读取经验库…|Loading experience library…
+无法读取经验库|Unable to load the experience library
+内容与版本|Content and revisions
+审核任务上限|Approved rounds / Token ceiling
+服务器尚未登记审核任务。可先配置自动分析。|No approved jobs are registered. You can configure automatic analysis first.
+请选择与助理匹配的审核任务。|Select an approved job matching this assistant.
+该任务仅支持人工发布。|This job requires manual publication.
+任务策略允许自动发布。|The job policy allows automatic publication.
+没有匹配的用户|No matching users
+已预留预算|Budget reserved
+等待启动|Ready
+待核对|Needs reconciliation
+等待更多样本|Waiting for samples
+学习中|Learning
+已发布|Published
+灰度观察|Pilot
+待发布|Awaiting publication
+验证未通过|Validation failed
+留出测试未通过|Holdout failed
+灰度未通过|Pilot failed
+经验未变化|No change
+已达轮数上限|Round limit reached
+验证待审核|Review validation
+留出测试待审核|Review holdout
+已分析|Analyzed
+已处理|Processed
+已监控|Monitored
+工具结果未知|Unknown tool outcome
+用户负面反馈|Negative feedback
+权限不足|Insufficient permissions
+重复修正参数|Repeated corrections
+重复调用|Repeated calls
+需查看追踪|Inspect trace
+缺少用量|Usage unavailable
+Token 消耗偏高|High Token usage
+工具失败后已恢复|Recovered tool failure
+已手动回退|Manually restored
+观察中|Monitoring
+效果退化|Regression
+训练检查失败|Training checks failed
+候选交付失败|Candidate delivery failed
+等待审核交付结果|Awaiting delivery review
+单次消耗超限|Run above cost limit
+交付成本超限|Delivery above cost limit
+无关任务读取了经验|Unrelated task read experience
+候选经验未被正确读取|Candidate was not read correctly
+请先选择助理和要分析的用户|Choose an assistant and users to analyze
+确认允许通过独立测试的经验自动发布到当前服务？|Allow experiences passing independent tests to be published to this service automatically?
+开启自动学习将按审核任务调用模型并消耗 Token，确认继续？|Automatic learning calls the model and consumes Tokens. Continue?
+请先保存或撤销修改|Save or discard changes first
+确认执行已审核任务并使用模型预算？|Run this approved job using the model budget?
+确认发布当前已验证的经验？|Publish this validated experience?
+确认恢复该任务发布前的经验版本？|Restore the previous experience revision?
+监控可能按已启用的策略回退或停用经验，确认继续？|Monitoring may roll back or disable this experience under the enabled policy. Continue?
+正在处理，刷新页面可查看状态。|In progress. Refresh to check the status.
+操作已完成|Action completed
+基线|Baseline
+候选经验|Candidate
+Token 中位数|Median Tokens
+学习轮数|Learning rounds
+已记账 / 上限|Charged / limit
+留出测试|Holdout
+查看候选经验|View candidate
+监控样本|Monitoring samples
+已恢复版本|Revision restored
+选择任务|Select job
+立即学习|Learn now
+继续审核任务|Resume reviewed job
+审核发布|Approve publication
+检查效果|Check impact
+回退前版|Restore previous
+最近一次用量|Latest usage
+查看运行追踪|View trace
+版本已变化，请刷新|Revision changed. Refresh first.
+确认停用这条经验？|Disable this experience?
+确认启用这条经验？|Enable this experience?
+配置已被其他管理员修改，请撤销修改后刷新|Settings changed elsewhere. Discard changes and refresh.
+服务正常|Service online
+Embedding 向量模型|Embedding model
+历史对话语义检索|Semantic chat history search
+读取配置中|Loading settings
+1024 维|1024 dimensions
+接入方式|Connection
+本地部署|Local deployment
+API 调用|Remote API
+执行设备|Compute device
+显卡编号|GPU index
+服务端模型目录|Model directory on server
+使用含有 bge.onnx 和 vocab.txt 的 BGE 目录。GPU 模式会验证 CUDA 实际执行。|Choose a BGE directory with bge.onnx and vocab.txt. GPU mode verifies CUDA execution.
+完整接口地址|Full endpoint URL
+清除已保存的密钥|Remove saved API key
+使用 OpenAI 兼容的批量向量接口。启用后，当前检索问题和同会话的旧提问摘录会发送至该接口。更换地址后需重新填写密钥。|Use an OpenAI-compatible batch embeddings endpoint. The current search query and older prompt excerpts from the same chat will be sent to this endpoint. Re-enter the key if you change the URL.
+验证并保存|Verify and save
+已保存，留空保留现有密钥|Leave blank to keep the saved key
+配置读取失败|Unable to load settings
+当前配置已加载|Current settings loaded
+当前模型尚未就绪，请测试连接|Model unavailable. Test the connection.
+测试通过，未更改当前配置|Test passed. Current settings are unchanged.
+已验证并保存，新请求将使用此配置|Verified and saved for new requests
+正在验证向量模型…|Testing the embedding model…
+测试连接|Test connection
+重新加载|Reload
+尚未保存|Unsaved changes
+未配置|Not configured
+可选|Optional
+无法读取或保存向量模型配置，请检查配置目录权限|Cannot access embedding settings. Check directory permissions.
+向量模型正在加载或测试，请稍后再试|The embedding model is busy. Try again shortly.
+配置已更新，请重新加载后再保存|Settings changed. Reload before saving.
+请检查服务端模型目录中的 bge.onnx、vocab.txt 和 ONNX 运行库|Check bge.onnx, vocab.txt and ONNX Runtime on the server.
+GPU 推理未通过，请检查显卡编号、可用显存和 CUDA 运行库|GPU inference failed. Check the GPU index, available memory and CUDA libraries.
+请填写模型名及以 /embeddings 结尾的 HTTPS 地址。本机回环地址允许 HTTP。|Enter a model name and an HTTPS URL ending in /embeddings. HTTP is allowed on loopback.
+向量接口未响应或拒绝请求，请检查地址、模型和批量输入支持|The endpoint timed out or rejected the request. Check the URL, model and batch support.
+向量接口认证失败，请检查 API Key|Authentication failed. Check the API key.
+向量模型必须输出 1024 维，请检查模型配置|The model must return 1024 dimensions.
+返回的向量无效，请检查批量响应格式、索引和数值|Invalid vectors. Check the batch response format, indices and values.
+可选助理角色|Available assistants
+默认助理始终可选。勾选其他角色后，用户可以在设置中切换新对话的助理。|The default assistant is always available. Select additional assistants to let this user switch in Settings for new chats.
+助理角色|Assistant role
+切换助理|Switch assistant
+切换后仅对新对话生效，已有对话继续使用原助理。|Switching applies to new chats. Existing chats keep their original assistant.
+已切换助理，新对话将使用该角色。|Assistant switched for new chats.
+该助理已不可选，请重新选择|This assistant is no longer available. Choose another assistant.
+此对话的助理已不可用，请新建对话|The assistant for this chat is no longer available. Start a new chat.
+已不可用|Unavailable
+只能选择已启用并发布的助理|Select an enabled and published assistant.
+按轮检查执行结果、调用路径和 Token 用量。|Inspect outcomes, call paths and token usage by turn.
+最近 200 个会话|Latest 200 conversations
+搜索用户、会话、消息或状态|Search users, conversations, messages or status
+筛选会话|Filter conversations
+有异常|With issues
+查看最近异常|Latest affected run
+执行诊断|Run diagnostics
+本轮导航|Run navigation
+复制本轮链接|Copy run link
+只看异常调用|Only show affected calls
+结果待核对|Outcome unconfirmed
+沙盒执行失败|Sandbox execution failed
+执行后失败|Failed after execution
+授权不足 · 未执行|Not authorized · Not executed
+服务不可用 · 未执行|Service unavailable · Not executed
+提交前拒绝|Rejected before submission
+Token 预算耗尽|Token budget exhausted
+纠错 Token 预算耗尽|Correction token budget exhausted
+上下文超出限制|Context limit reached
+模型请求次数达到上限|Model request limit reached
+工具调用次数达到上限|Tool call limit reached
+重复调用达到上限|Repeated call limit reached
+输入校验未通过|Input validation failed
+工具执行失败|Tool execution failed
+执行记录保存失败|Failed to save execution record
+模型响应不完整|Incomplete model response
+模型结束回复时，仍未满足执行要求|The model finished before the execution requirements were met
+对照最后一次模型回复和工具回执，确认哪一步没有完成。|Compare the last model reply with the tool receipts to find the unfinished step.
+工作流仍有必需步骤未完成|Required workflow steps remain unfinished
+核对最后一次执行回执中的后续步骤和交付要求。|Check the last receipt for required follow-up steps and deliverables.
+未完成执行，过程中有异常调用|Execution incomplete with tool issues
+先检查异常调用的回执，确认该步骤是否已恢复。|Check the affected tool receipt to see if the step recovered.
+本轮能力检索均未命中，未取得执行结果|No searches matched and execution did not complete
+检查检索条件、助理授权和服务就绪状态。检索为空不能单独证明缺少权限。|Check search terms, assistant access and service readiness. Empty searches alone do not establish a permission issue.
+只完成了准备操作，未执行实际任务|Only preparation completed. The task did not run.
+请核对助理和任务是否匹配。所需能力未列出时，检查助理授权和服务就绪状态。|Check whether the assistant fits the task. If a capability is missing, check assistant access and service readiness.
+模型结束回复前，没有成功执行任务|The model finished without a successful execution
+执行助理|Run assistant
+已读取技能|Skills read
+本轮可用的扩展能力|Extensions available for this run
+本轮快照中没有扩展能力|No extensions in this run’s snapshot
+最近异常调用|Latest affected call
+调用状态|Call status
+实际调用|Tools called
+执行判定|Execution check
+所有调用都成功返回，但均未计为任务执行。|All calls returned successfully. None counted as task execution.
+模型最后回复（节选）|Final model reply (excerpt)
+查看模型完整回复 →|View full model reply →
+执行结束依据|Why execution stopped
+本轮可用技能|Skills available for this run
+本轮 MCP 服务|MCP services for this run
+其他扩展|Other extensions
+显示范围|Display limit
+仅列出前 64 项能力|Only the first 64 capabilities are shown
+缺少执行结果|Missing execution result
+模型返回的调用格式无效|Invalid call format from model
+修正后参数未变化|Correction did not change arguments
+模型请求失败|Model request failed
+异常事件|Exception
+执行暂停|Execution paused
+已完成，过程中出现异常|Completed with earlier issues
+执行中出现过异常|Issues during execution
+查看运行详情|View run details
+未记录明确的结束原因，请核对执行事件。|No explicit stop reason was recorded. Check the events.
+相关记录 · 最近优先|Related records · Latest first
+定位事件 →|Go to event →
+查看回执 →|View result →
+跨页仅列出最近 12 条异常事件，可翻页查看更早记录。|Only the last 12 issues are linked across pages. Browse earlier pages for more.
+任务筛选|Filter tasks
+全部任务|All tasks
+查看异常 →|View issue →
 外部应用|External applications
+应用管理|Application management
 允许应用后端直接使用 Key 调用|Allow direct backend calls with the application key
 对话必须关联设备 ID|Conversations require a device ID
 CareNest 必须启用设备要求，调用前核验用户与设备绑定。|CareNest requires devices and must verify user-device bindings before calling.
@@ -71,6 +469,44 @@ Key 已加密保存，管理员可确认后查看和复制。|The key is stored 
 Key 仅显示这一次，请保存到应用后端的凭据存储。|This key is shown once. Save it in the application's backend credential store.
 应用 Key|Application key
 复制 Key|Copy key
+查看配置|View configuration
+调用接口配置|API configuration
+完整调用配置 JSON|Full configuration JSON
+复制完整配置|Copy full configuration
+确认查看此应用的调用配置及 Key？|View this application's API configuration and key?
+调用配置已复制|API configuration copied
+请手动复制调用配置|Please copy the API configuration manually
+应用已不存在，请刷新后重试|The application no longer exists. Refresh and try again.
+应用配置已变化，请重新查看|Application configuration changed. Open it again.
+用户 ID 按当前登录用户动态填写；设备 ID 按实际设备填写。|Set the user ID for the current signed-in user and the device ID for the actual device.
+设备调用传设备 ID；用户调用传用户 ID，二选一。|Send a device ID for device calls or a user ID for user calls, not both.
+每次请求只传唯一的 User_Id。|Send only the unique User_Id with each request.
+调用示例|API examples
+直接发送消息即可流式接收回复，无需先创建会话。系统按应用 ID 和 User_Id 自动复用对应会话。|Send a message directly to receive a streamed reply. The service creates or reuses the conversation for the application ID and User_Id.
+直接发送并接收流式回复|Send a message and stream the reply
+MESSAGE_ID 为每条新消息生成唯一值。同一条消息重连时沿用原值；新消息必须换新值。|Generate a unique MESSAGE_ID for each new message. Keep it when reconnecting to that message; use a new value for a new message.
+accepted 事件返回 session_id 和 run_id；text_delta 返回增量文字，complete 中的 response.answer 和 response.artifacts 返回最终文字和文件链接。|The accepted event returns session_id and run_id; text_delta contains incremental text. The complete event contains final text and file links in response.answer and response.artifacts.
+断线续读|Resume after disconnection
+保留原消息正文、MESSAGE_ID 和 User_Id，将 LAST_EVENT_ID 替换为最后收到的事件 id。重连读取已有执行，不重复生成。|Keep the original message body, MESSAGE_ID and User_Id. Set LAST_EVENT_ID to the last received event ID. Reconnection reads the existing Run without generating again.
+分步接口（兼容已有接入）|Separate endpoints (existing integrations)
+已有接入可以继续使用以下分步接口，后续消息复用同一个 SESSION_ID。|Existing integrations can keep using these separate endpoints and reuse the same SESSION_ID for later messages.
+复制示例|Copy example
+调用示例已复制|API example copied
+请手动复制调用示例|Please copy the API example manually
+将 APP_ID 和 APP_KEY 替换为“查看配置”中的应用 ID 和 Key，USER_ID 填写调用方唯一的 User_Id。|Replace APP_ID and APP_KEY with the application ID and key from View configuration. Set USER_ID to the caller's unique User_Id.
+按顺序创建会话、发送消息、读取回复。后续消息复用同一个 SESSION_ID，不要逐条创建会话。|Create a Session, send a message, then read the reply. Reuse SESSION_ID for later messages instead of creating a Session for each message.
+1. 创建会话（首次）|1. Create a Session (first use)
+保存返回的 id，后续作为 SESSION_ID。相同会话固定复用幂等键 conversation-default。|Save the returned id as SESSION_ID. Reuse the conversation-default idempotency key for the same conversation.
+2. 发送消息|2. Send a message
+将 SESSION_ID 替换为上一步保存的值。返回的 run_id 作为 RUN_ID；queued 只表示已接受，不是最终回复。|Replace SESSION_ID with the saved value. Save the returned run_id as RUN_ID; queued means accepted, not the final reply.
+3. 读取回复|3. Read the reply
+将 RUN_ID 替换为发送消息返回的值。事件流中的 delta 是增量文字，complete 事件中的 response.answer 和 response.artifacts 是最终文字和文件结果。|Replace RUN_ID with the message's run_id. The stream's delta contains incremental text; response.answer and response.artifacts in the complete event contain the final text and files.
+查询历史（可选）|Read history (optional)
+断线后可查询历史或恢复事件流，不要因为没有立即收到回复而重复提交消息。|After a disconnect, read history or resume the event stream. Do not resubmit a message merely because its reply has not arrived yet.
+接口地址|API endpoint
+复制地址|Copy address
+接口地址已复制|API endpoint copied
+请手动复制接口地址|Please copy the API endpoint manually
 正在读取用户授权|Loading user authorizations
 仅显示最近 200 条用户授权。|Showing the latest 200 user authorizations.
 暂无用户授权|No user authorizations
@@ -228,8 +664,18 @@ Key 已复制|Key copied
 运行状态与预算|Run status and budget
 结束原因与关联错误|Completion reason and related errors
 用量对账异常|Usage reconciliation mismatch
+提交一次性任务|Submit a one-off task
+填写应用助理已获授权的工作流及参数。保存返回的 run_id，可读取进度和成品。|Enter an authorized workflow and its parameters. Save the returned run_id to retrieve progress and outputs.
+查询进行中的任务|List active tasks
+页面重新打开时读取当前 User_Id 的任务，再用 run_id 接回事件流。|When reopening the page, list tasks for the current User_Id and reconnect to the event stream using run_id.
 运行轨迹已同步|Trace synchronized
+读取轨迹失败，请刷新重试|Unable to load trace. Refresh to retry.
 正在读取运行轨迹|Loading trace
+正在加载会话…|Loading conversation…
+正在加载执行详情…|Loading run details…
+正在加载调用参数…|Loading arguments…
+正在加载返回结果…|Loading result…
+读取失败，点击重试|Could not load. Click to retry.
 运行中|Running
 运行中 · 自动刷新|Running · Auto-refresh
 未提供|Not provided
@@ -591,8 +1037,20 @@ Anthropic 接口|Anthropic API
 LLM 高级配置|Advanced LLM settings
 思考模式|Reasoning mode
 关闭思考|Disable reasoning
+关闭思考 · none|Off · none
+低 · low|Low · low
+中 · medium|Medium · medium
+高 · high|High · high
+最高 · xhigh|Extra high · xhigh
+仅影响当前模型。可用档位取决于模型服务。|Applies to this model only. Supported levels depend on the provider.
+旧配置，请重新选择|Legacy setting, select a level
 默认关闭|Disabled by default
 最大输出 Token|Maximum output tokens
+单次输出上限。输入和输出共用上下文窗口。|Per-request limit. Input and output share the context window.
+模型单次输出达到上限|Model output limit reached
+本次输入 Token|Request input tokens
+本次输出 Token|Request output tokens
+请核对模型的最大输出和上下文剩余空间。可提高输出上限，或将长内容分批生成。|Check the output cap and remaining context. Increase the cap or split long outputs into smaller batches.
 输出长度控制|Output length
 不发送输出上限（由模型服务决定）|Omit output limit (provider default)
 不发送上限时，模型服务自身的输出限制仍然有效。仅适用于支持省略该参数的兼容接口。|The provider output limit still applies. Available only for APIs that support omitting this parameter.
@@ -648,6 +1106,16 @@ LLM、TTS 与 ASR 分组显示；已启用模型可在用户端使用，点击�
 头像|Avatar
 头像预览|Avatar preview
 选择头像|Choose avatar
+上传头像|Upload image
+默认头像|Preset avatars
+选择默认头像|Choose a preset avatar
+选择后可预览，保存助理后生效。|Preview your choice, then save the assistant to apply it.
+头像加载失败，请重新打开|Could not load avatars. Reopen the picker to retry.
+选择助理进行编辑。|Select an assistant to edit.
+保存修改|Save changes
+正在加载助理…|Loading assistants…
+重新加载助理|Reload assistants
+还没有智能助理。填写表单后保存即可创建。|Complete the form and save to create your first assistant.
 移除图片|Remove image
 文字头像|Text avatar
 PNG、JPEG 或 WebP，最大 2 MiB|PNG, JPEG or WebP, up to 2 MiB
@@ -808,6 +1276,9 @@ MCP 资源声明|MCP resource declarations
 创作|Create
 想象|Imagine
 新对话|New chat
+近 3 天|Last 3 days
+收起较早对话|Show fewer chats
+新会话 · 发送后持久保存|New chat · Saved after your first message
 新会话 · 发送后自动保存|New chat · Saved after your first message
 对话|Chat
 对话导航|Chat navigation
@@ -847,6 +1318,10 @@ Enter 发送 · Shift + Enter 换行|Enter to send · Shift + Enter for a new li
 切换为暗色模式|Switch to dark theme
 切换为明亮模式|Switch to light theme
 关于我们|About
+联系邮箱|Contact email
+微信号|WeChat ID
+个人主页|Website
+开源项目|Source code
 版本|Version
 版本信息|Version information
 积分查询|Credits
@@ -945,6 +1420,11 @@ MCP 已登记，正在检查来源、运行环境与工具；检查通过后才�
 正在读取能力…|Loading capabilities…
 正在读取运行日志…|Loading run logs…
 正在读取运行轨迹|Loading trace
+正在加载会话…|Loading conversation…
+正在加载执行详情…|Loading run details…
+正在加载调用参数…|Loading arguments…
+正在加载返回结果…|Loading result…
+读取失败，点击重试|Could not load. Click to retry.
 正在读取操作记录|Loading audit log
 正在读取权限状态。|Loading permissions.
 正在读取邮件服务|Loading email settings
@@ -1202,6 +1682,7 @@ export function english(source: string): string {
   // Localize UI templates while retaining their names, IDs, URLs and numbers.
   // Only known whole templates are matched; arbitrary content is not translated.
   const patterns: [RegExp, (...parts: string[]) => string][] = [
+    [/^(\d+) 次异常$/, n => `${n} affected runs`],
     [/^(\d+) 秒后重发$/, seconds => `Resend in ${seconds} sec`],
     [/^更新于 (.+)$/, time => `Updated at ${time}`],
     [/^上次保存：(.+)$/, time => `Last saved: ${time}`],
@@ -1268,6 +1749,8 @@ export function english(source: string): string {
   if (example) return `Example: ${example[1]}`;
   const count = source.match(/^(\d+)\s*个(模型|助理)$/);
   if (count) return `${count[1]} ${count[2] === '模型' ? 'models' : 'assistants'}`;
+  const moreChats = source.match(/^更多对话（(\d+)）$/);
+  if (moreChats) return 'More chats (' + moreChats[1] + ')';
   const action = source.match(/^(打开对话|对话操作|删除对话)[：:](.*)$/);
   if (action) return `${({'打开对话': 'Open chat', '对话操作': 'Chat actions', '删除对话': 'Delete chat'} as Record<string, string>)[action[1]]}: ${action[2]}`;
   return source;

@@ -52,6 +52,26 @@ fn collect(
         .pointer(&path)
         .filter(|v| serde_json::to_vec(v).is_ok_and(|v| v.len() <= 2048));
     let mut diagnostic = json!({"instance_path":error.instance_path.to_string(),"schema_path":path,"keyword":path.rsplit('/').next().unwrap_or("validation"),"expected":expected});
+    // Keep the enclosing alternative's explanation next to its constraints.
+    // A flattened oneOf error otherwise hides which input mode was rejected.
+    let parts: Vec<_> = path.split('/').collect();
+    for index in (1..parts.len().saturating_sub(1)).rev() {
+        if matches!(parts[index], "oneOf" | "anyOf") && parts[index + 1].parse::<usize>().is_ok() {
+            let branch_path = parts[..=index + 1].join("/");
+            if let Some(branch) = schema.pointer(&branch_path) {
+                let mut mode = serde_json::Map::new();
+                for key in ["title", "description"] {
+                    if let Some(text) = branch[key].as_str().filter(|s| s.len() <= 2048) {
+                        mode.insert(key.into(), json!(text));
+                    }
+                }
+                if !mode.is_empty() {
+                    diagnostic["alternative"] = Value::Object(mode);
+                    break;
+                }
+            }
+        }
+    }
     match &error.kind {
         ValidationErrorKind::Required { property } => {
             diagnostic["missing_field"] = property.clone()

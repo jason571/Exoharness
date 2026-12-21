@@ -31,12 +31,13 @@ impl PostgresStore {
         if allowed != record.manifest.permissions.len() as i64 {
             return Err(StoreError::NotAuthorized);
         }
-        let status = if tools.is_some() {
+        let ready = tools.is_some_and(|items| !items.is_empty());
+        let status = if ready {
             HealthStatus::Healthy
         } else {
             HealthStatus::Unavailable
         };
-        tx.execute("UPDATE capability_health SET status=$2,message=$3,checked_at=$4 WHERE capability_id=$1",&[&id,&status.as_str(),&if tools.is_some(){"标准MCP初始化及工具发现通过"}else{"标准MCP连接或工具发现未完成"},&time])?;
+        tx.execute("UPDATE capability_health SET status=$2,message=$3,checked_at=$4 WHERE capability_id=$1",&[&id,&status.as_str(),&if ready{"标准MCP初始化及工具发现通过"}else if tools.is_some(){"MCP已连接，工具目录为空，请检查服务并重新验证"}else{"标准MCP连接或工具发现未完成"},&time])?;
         if let Some(tools) = tools {
             if tools.len() > 1024
                 || !server_info.is_object()
@@ -61,17 +62,74 @@ impl PostgresStore {
     pub fn discovered_tools(&self, access: &RegistryAccess, id: &str) -> Result<Vec<Value>> {
         let mut connection = self.connection()?;
         let record = find(&mut *connection, access, id, false)?;
-        let row=connection.query_opt("SELECT d.tools_json,d.schema_digest FROM capability_discovery d JOIN capability_health h ON h.capability_id=d.capability_id JOIN capabilities c ON c.id=d.capability_id WHERE d.capability_id=$1 AND d.revision=$2 AND c.revision=$2 AND h.status='healthy'",&[&id,&record.revision])?;
-        let Some(row) = row else {
-            return Ok(Vec::new());
-        };
-        let encoded: String = row.get(0);
-        let digest: String = row.get(1);
-        if format!("{:x}", Sha256::digest(encoded.as_bytes())) != digest {
-            return Err(StoreError::Decode);
+        drop(connection);
+        Ok(self
+            .discovered_batch(access, &[(record.id.clone(), record.revision)])?
+            .remove(&record.id)
+            .unwrap_or_default())
+    }
+
+    /// The overview needs counts only. Keep large tool definitions in PostgreSQL
+    /// and verify the same revision, health, scope and stored digest as dispatch.
+    pub fn discovered_counts(
+        &self,
+        access: &RegistryAccess,
+        requested: &[(String, i64)],
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        let mut counts = std::collections::BTreeMap::new();
+        for row in self.discovery_rows(access,requested,
+            "json_array_length(d.tools_json::json), encode(sha256(convert_to(d.tools_json,'UTF8')),'hex')=d.schema_digest")? {
+            if !row.get::<_,bool>(1) { return Err(StoreError::Decode); }
+            let count:i32=row.get(0);
+            if count>0 {counts.insert(row.get(2),count as usize);}
         }
-        let value =
-            exoharness_contracts::strict_json::parse(&encoded).map_err(|_| StoreError::Decode)?;
-        value.as_array().cloned().ok_or(StoreError::Decode)
+        Ok(counts)
+    }
+
+    fn discovery_rows(
+        &self,
+        access: &RegistryAccess,
+        requested: &[(String, i64)],
+        projection: &'static str,
+    ) -> Result<Vec<postgres::Row>> {
+        if requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (ids, revisions): (Vec<_>, Vec<_>) = requested.iter().cloned().unzip();
+        let mut conn = self.connection()?;
+        Ok(conn.query(&format!("SELECT {projection},c.id
+            FROM unnest($1::text[], $2::bigint[]) AS wanted(id,revision)
+            JOIN capabilities c ON (c.id,c.revision)=(wanted.id,wanted.revision)
+            JOIN capability_health h ON h.capability_id=c.id AND h.status='healthy'
+            JOIN capability_discovery d ON (d.capability_id,d.revision)=(c.id,c.revision)
+            WHERE $3::text IS NULL OR c.scope_kind='global' OR (c.scope_kind='user' AND c.scope_key=$3)"),
+            &[&ids,&revisions,&access.owner()])?)
+    }
+
+    /// Match every captured revision against the current registry in a single
+    /// statement. A concurrent rotation must not bind new tools to an old Run.
+    pub fn discovered_batch(
+        &self,
+        access: &RegistryAccess,
+        requested: &[(String, i64)],
+    ) -> Result<std::collections::BTreeMap<String, Vec<Value>>> {
+        let mut result = std::collections::BTreeMap::new();
+        let rows = self.discovery_rows(access, requested, "d.tools_json,d.schema_digest")?;
+        for row in rows {
+            let encoded: String = row.get(0);
+            let digest: String = row.get(1);
+            if format!("{:x}", Sha256::digest(encoded.as_bytes())) != digest {
+                return Err(StoreError::Decode);
+            }
+            let value = exoharness_contracts::strict_json::parse(&encoded)
+                .map_err(|_| StoreError::Decode)?;
+            let Value::Array(items) = value else {
+                return Err(StoreError::Decode);
+            };
+            if !items.is_empty() {
+                result.insert(row.get(2), items);
+            }
+        }
+        Ok(result)
     }
 }

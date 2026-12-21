@@ -24,7 +24,16 @@ fn same_file(left: &Value, right: &Value) -> bool {
 
 pub(super) fn append(existing: &mut Vec<Value>, additions: Vec<Value>) {
     for artifact in additions {
-        if !existing.iter().any(|current| same_file(current, &artifact)) {
+        if let Some(previous) = existing
+            .iter_mut()
+            .find(|current| same_file(current, &artifact))
+        {
+            if previous["delivery_status"] == "unavailable"
+                && artifact["delivery_status"] != "unavailable"
+            {
+                *previous = artifact;
+            }
+        } else {
             existing.push(artifact);
         }
     }

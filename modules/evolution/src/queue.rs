@@ -24,84 +24,120 @@ pub async fn tick(queue: &Path, root: &Path, limit: u64) -> Result<Value> {
     paths.retain(|p| p.extension().is_some_and(|s| s == "json"));
     paths.sort();
     ensure(paths.len() <= 100, "Queue is bounded to 100 campaigns")?;
+    state["invalid_jobs"] = json!({});
     for jobfile in paths {
-        let value = evidence::read_private(&jobfile)?;
-        let job = Job::parse(value.clone())?;
-        let key = &job.id;
-        let identity = digest(&value);
-        if let Some(saved) = state["jobs"].get(key) {
-            ensure(
-                saved["job_sha256"] == identity,
-                "Queued job changed; use a new identity",
-            )?;
-            if saved["phase"] == "blocked" {
-                continue;
-            }
-        }
-        let environment = Environment::load(&job)?;
-        let controller = environment.controller(&job, &root.join(key))?;
-        if state["jobs"].get(key).is_none() {
-            let spent = state["jobs"]
-                .as_object()
-                .expect("jobs")
-                .values()
-                .map(|v| v["charged_tokens"].as_u64().unwrap_or(limit))
-                .try_fold(0u64, |a, b| a.checked_add(b))
-                .unwrap_or(u64::MAX);
-            let reserve = controller.policy.n("max_tokens");
-            if spent.checked_add(reserve).is_none_or(|v| v > limit) {
-                continue;
-            }
-            state["jobs"][key] =
-                json!({"job_sha256":identity,"charged_tokens":reserve,"phase":"admitted"});
-            evidence::write(&path, &state)?;
-        }
-        let result = async {
-            if state["jobs"][key]["phase"] == "published" {
-                if (now_ms() / 1000)
-                    .saturating_sub(state["jobs"][key]["last_monitor_at"].as_u64().unwrap_or(0))
-                    >= controller.policy.n("interval_seconds")
-                {
-                    state["jobs"][key]["monitor"] = controller.monitor().await?;
-                    state["jobs"][key]["last_monitor_at"] = json!(now_ms() / 1000);
+        let attempt: Result<()> = async {
+            let value = evidence::read_private(&jobfile)?;
+            let job = Job::parse(value.clone())?;
+            let key = &job.id;
+            let identity = digest(&value);
+            if let Some(saved) = state["jobs"].get(key) {
+                ensure(
+                    saved["job_sha256"] == identity,
+                    "Queued job changed; use a new identity",
+                )?;
+                if matches!(
+                    saved["phase"].as_str(),
+                    Some(
+                        "blocked"
+                            | "validation_rejected"
+                            | "test_rejected"
+                            | "pilot_rejected"
+                            | "unchanged"
+                            | "exhausted"
+                            | "validated"
+                    )
+                ) {
+                    return Ok(());
                 }
-                return Ok::<(), exoharness_benchmark::Error>(());
             }
-            let result = controller.run().await?;
-            let terminal = [
-                "published",
-                "validated",
-                "validation_rejected",
-                "test_rejected",
-                "unchanged",
-                "exhausted",
-            ]
-            .contains(&result["phase"].as_str().unwrap_or(""));
-            let ledger = evidence::read(&controller.root.join("evolution.json"))?;
-            state["jobs"][key]["charged_tokens"] = json!(if terminal {
-                exoharness_benchmark::campaign::charges(&ledger)?
-            } else {
-                controller.policy.n("max_tokens")
-            });
-            state["jobs"][key]["phase"] = result["phase"].clone();
-            if result["phase"] == "published" {
-                state["jobs"][key]["monitor"] = controller.monitor().await?;
-                state["jobs"][key]["last_monitor_at"] = json!(now_ms() / 1000);
+            let environment = Environment::load(&job)?;
+            let controller = environment.controller(&job, &root.join(key))?;
+            if state["jobs"].get(key).is_none() {
+                let spent = state["jobs"]
+                    .as_object()
+                    .expect("jobs")
+                    .values()
+                    .map(|v| v["charged_tokens"].as_u64().unwrap_or(limit))
+                    .try_fold(0u64, |a, b| a.checked_add(b))
+                    .unwrap_or(u64::MAX);
+                let reserve = controller.policy.n("max_tokens");
+                if spent.checked_add(reserve).is_none_or(|v| v > limit) {
+                    return Ok(());
+                }
+                state["jobs"][key] =
+                    json!({"job_sha256":identity,"charged_tokens":reserve,"phase":"admitted"});
+                evidence::write(&path, &state)?;
             }
+            let now = now_ms() / 1000;
+            let due = now
+                .saturating_sub(state["jobs"][key]["last_monitor_at"].as_u64().unwrap_or(0))
+                >= controller.policy.n("interval_seconds");
+            if state["jobs"][key]["phase"] == "published" || state["jobs"][key]["phase"] == "pilot"
+            {
+                if !due {
+                    return Ok(());
+                }
+            }
+            if due
+                && controller.policy.value()["monitor_user_ids"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+            {
+                state["jobs"][key]["collection"] = crate::observation::collect(
+                    controller.production.client,
+                    controller.policy,
+                    &controller.root,
+                )
+                .await
+                .unwrap_or_else(|_| json!({"status":"unavailable"}));
+            }
+            if state["jobs"][key]["phase"] != "published" {
+                match controller.run().await {
+                    Ok(result) => {
+                        let terminal = matches!(
+                            result["phase"].as_str(),
+                            Some(
+                                "published"
+                                    | "validated"
+                                    | "validation_rejected"
+                                    | "test_rejected"
+                                    | "pilot_rejected"
+                                    | "unchanged"
+                                    | "exhausted"
+                            )
+                        );
+                        let ledger = evidence::read(&controller.root.join("evolution.json"))?;
+                        if terminal {
+                            state["jobs"][key]["charged_tokens"] =
+                                json!(exoharness_benchmark::campaign::charges(&ledger)?);
+                        }
+                        state["jobs"][key]["phase"] = result["phase"].clone();
+                    }
+                    Err(_) => {
+                        // Keep the full reservation until an operator reconciles unknown side effects.
+                        state["jobs"][key]["phase"] = json!("blocked");
+                        state["jobs"][key]["error_class"] = json!("EvolutionCampaignFailed");
+                        return Ok(());
+                    }
+                }
+            }
+            if state["jobs"][key]["phase"] == "published" {
+                state["jobs"][key]["monitor"] = controller
+                    .monitor()
+                    .await
+                    .unwrap_or_else(|_| json!({"status":"unavailable","review_required":true}));
+            }
+            state["jobs"][key]["last_monitor_at"] = json!(now);
             Ok(())
         }
         .await;
-        if result.is_err() {
-            state["jobs"][key]["phase"] = json!("blocked");
-            state["jobs"][key]["error_class"] = json!("EvolutionCampaignFailed");
-            let ledger = controller.root.join("evolution.json");
-            if ledger.exists() {
-                state["jobs"][key]["charged_tokens"] = json!(
-                    exoharness_benchmark::campaign::charges(&evidence::read(&ledger)?)?
-                );
-            }
+        if attempt.is_err() {
+            let hash = digest(&json!(jobfile.file_name().unwrap().to_string_lossy()));
+            state["invalid_jobs"][hash] = json!("JobConfigurationOrStorageError");
         }
         evidence::write(&path, &state)?;
     }
+    evidence::write(&path, &state)?;
     Ok(state)
 }

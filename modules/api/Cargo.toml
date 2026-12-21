@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+exoharness-evolution.workspace = true
+exoharness-benchmark.workspace = true
+anyhow = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
 exoharness-tools.workspace = true
 async-trait.workspace = true
 exoharness-agent.workspace = true
@@ -30,17 +36,20 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+tower.workspace = true
 tokio-stream.workspace = true
 sha2.workspace = true
+flate2 = "1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 getrandom.workspace = true
 base64 = "0.22"
 url = "2"
 serde_urlencoded = "0.7"
 
 [dev-dependencies]
+percent-encoding = "2"
 url = "2"
 tempfile = "3"
-tower.workspace = true
 http-body-util.workspace = true
 postgres.workspace = true
